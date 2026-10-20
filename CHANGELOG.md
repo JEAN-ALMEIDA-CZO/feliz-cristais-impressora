@@ -1,5 +1,8 @@
 # Changelog — Feliz Cristais Gestão
 
+## 2.4.4
+- Permissão de microfone no Mac para mensagens de voz no atendimento.
+
 ## 2.4.3
 - Agradecimento e demais links de WhatsApp abrem no WhatsApp Web do navegador (antes abria janela com erro 4xx); redirecionamentos para fora do sistema abrem no navegador.
 
