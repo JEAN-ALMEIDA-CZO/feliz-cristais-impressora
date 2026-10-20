@@ -84,7 +84,8 @@
       "category": "public.app-category.business",
       "artifactName": "Feliz-Cristais-Gestao-Mac.${ext}",
       "extendInfo": {
-        "LSUIElement": false
+        "LSUIElement": false,
+        "NSMicrophoneUsageDescription": "O app usa o microfone para gravar mensagens de voz no atendimento aos clientes."
       }
     },
     "dmg": {
