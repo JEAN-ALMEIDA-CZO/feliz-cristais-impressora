@@ -31,15 +31,15 @@ function mundo() {
       m.st.devs.push({ i: ++m.n, h: crypto.createHash('sha256').update(tok).digest('hex'), c: '', st: '', at: 0, ...d });
       return say({ ok: 1, go: '/mesa' }, { 'set-cookie': `fcmesa_d=${tok}; Path=/; Domain=loja.test; Secure; HttpOnly` });
     }
-    if (as !== 'hub') return say({ ok: 1, direto: 1 });
-    assert.match(o.headers.Cookie, new RegExp('fcmesa_d=' + key));
+    if (as !== 'hub' && op !== 'ev') return say({ ok: 1, direto: 1 });
+    if (as === 'hub') assert.match(o.headers.Cookie, new RegExp('fcmesa_d=' + key));
     if (op === 'menu') return say({ ok: 1, h: 'm1', menu: FEITO.cardapio });
     if (op === 'estado') return say({ ok: 1, now: sec(), ...m.st, v: crypto.createHash('md5').update(JSON.stringify(m.st)).digest('hex') });
     const res = b.eventos.map((e) => {
       if (m.refs.has(e.ref)) return { ref: e.ref, ok: 1, again: 1 };
       if (m.no[e.t]) return { ref: e.ref, ok: 0, error: m.no[e.t] };
       m.refs.add(e.ref); m.got.push(e); C.apply(m.st, copy(e), e.at);
-      return { ref: e.ref, ok: 1 };
+      return { ref: e.ref, ok: 1, ...(e.t === 'abrir' ? { k: e.u } : {}) };
     });
     if (m.cut) { m.cut = false; m.up = false; throw new TypeError('caiu antes da resposta'); }
     return say({ ok: 1, res });
@@ -130,6 +130,29 @@ test('a internet cai de novo na hora de entregar: a loja não recebe em dobro', 
   m.up = true;
   assert.ok(await m.hub.settle());
   assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'pedir']);
+  await m.hub.stop(false);
+});
+test('a internet cai logo depois de a loja aceitar: a cozinha e a conta não esquecem', async () => {
+  const m = await salao(), k = C.uid(), l = line('Hambúrguer duplo');
+  await m.hub._.tick();
+  const [a] = await m.send(m.tab, 'tablet', { t: 'abrir', m: m.st.tables[1].c, u: k, people: 2 });
+  assert.ok(a.ok && m.hub.isOnline());
+  await m.send(m.tab, 'tablet', { t: 'pedir', k, round: C.uid(), who: '', items: [l] });
+  m.up = false; // antes da próxima cópia do salão
+  const s = await m.state(m.kds, 'tela');
+  assert.ok(s.local && s.items.some((i) => i.u === l.u && i.k === k), 'o pedido aceito está na tela da cozinha');
+  m.up = true;
+  assert.ok(await m.hub.settle());
+  assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'pedir'], 'a loja reconhece e não repete');
+  await m.hub.stop(false);
+});
+test('casa cheia tocando sem parar não atrasa a cópia do salão', async () => {
+  const m = await salao(), end = Date.now() + 900;
+  await m.hub._.tick();
+  const c = m.st.tables[2].c, had = () => (m.hub._.base().calls || []).length;
+  let first = 0;
+  while (Date.now() < end) { await m.send(m.gar, 'garcom', { t: 'chamar', m: c, why: 'w' + Date.now(), x: '', u: C.uid() }); if (!first && had()) first = Date.now(); await new Promise((r) => setTimeout(r, 25)); }
+  assert.ok(first && first < end - 300, 'a cópia andou no meio dos toques');
   await m.hub.stop(false);
 });
 test('o que a loja recusa fica à vista, com o motivo, e dá para tentar de novo', async () => {

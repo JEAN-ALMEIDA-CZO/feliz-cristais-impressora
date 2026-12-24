@@ -71,7 +71,7 @@ const optText = (o) => { const g = {}; for (const [grp, it, q] of o || []) (g[gr
 function create(ctx) {
   const V = ctx.vault, clock = () => (ctx.clock ? ctx.clock() : Date.now());
   let cfg = V.json('ponte', null), base = V.json('ponte-salao', null), menu = V.json('ponte-cardapio', null), queue = V.json('ponte-fila', []), index = V.json('ponte-indice', {});
-  let live = null, by = {}, rev = 1, skew = (base && base.skew) || 0, online = true, ver = '', stopped = true, err = '', srv = null, port = 0, ip = '', timer = null, busy = false, kdsAt = 0, wantMenu = 0, dirty = 0, saveT = null, idxT = null, flushing = null;
+  let live = null, by = {}, rev = 1, skew = (base && base.skew) || 0, online = true, ver = '', stopped = true, err = '', srv = null, port = 0, ip = '', timer = null, busy = false, kdsAt = 0, wantMenu = 0, due = 0, echo = [], dirty = 0, saveT = null, idxT = null, flushing = null;
   const seen = new Map(), printed = new Set(), loading = new Map();
   const now = () => Math.floor(clock() / 1000 + skew);
   const origin = () => new URL(ctx.base()).origin, root = () => new URL(ctx.base()).pathname.replace(/\/$/, '');
@@ -110,15 +110,26 @@ function create(ctx) {
     online = false;
     saveBase();
     derive();
+    if (live && echo.length) { for (const x of echo) event(x.a, x.e); saveQueue(); } // vão de novo com o mesmo número, e a loja reconhece
+    echo = [];
     again(BACK);
     ctx.on('net', false);
     change();
   }
-  function again(ms) { clearTimeout(timer); if (!stopped) { timer = setTimeout(tick, ms); if (timer.unref) timer.unref(); } }
+  function again(ms) { clearTimeout(timer); due = clock() + ms; if (!stopped) { timer = setTimeout(tick, ms); if (timer.unref) timer.unref(); } }
+  /** Adianta a próxima cópia do salão. Casa cheia manda toques sem parar: um não pode empurrar a cópia que o outro já marcou. */
+  function soon(ms) { if (due > clock() + ms) again(ms); }
+  /** O que a loja acabou de aceitar e ainda não está na cópia do salão. Se a internet cair agora, a cozinha e a conta não podem esquecer. */
+  function note(d, raw, b) {
+    if (!d) return;
+    const q = JSON.parse(raw.toString('utf8')).eventos, r = JSON.parse(b.toString('utf8')).res;
+    if (Array.isArray(r)) r.forEach((x, n) => { if (x.ok && q[n]) echo.push({ at: clock(), a: actor(d), e: { ...q[n], ...(q[n].t === 'abrir' && x.k ? { u: x.k } : {}) } }); });
+  }
   async function tick() {
     if (busy || stopped) return;
     busy = true;
     let next = online ? POLL : BACK;
+    const began = clock();
     try {
       const was = ip;
       ip = ctx.addr ? ctx.addr() : await address();
@@ -131,6 +142,7 @@ function create(ctx) {
         change();
       } else if (d.ok) {
         const was2 = err;
+        echo = echo.filter((x) => x.at >= began);
         err = '';
         if (!d.same) {
           const { ok, now: _n, ...s } = d;
@@ -448,7 +460,7 @@ function create(ctx) {
         if (DOWN.includes(r.status)) throw new Error('loja fora do ar');
         const b = Buffer.from(await r.arrayBuffer());
         if (b[0] !== 123) throw new Error('resposta que não é da loja');
-        if (open && r.status === 200) { ver = ''; await tick(); } else if (post) again(150); // aparelho novo: já entra na lista antes de a tela dele abrir
+        if (open && r.status === 200) { ver = ''; await tick(); } else if (post) { if (op === 'ev' && r.status === 200) note(d, raw, b); soon(150); } // aparelho novo: já entra na lista antes de a tela dele abrir
         return send(res, { status: r.status, type: 'application/json; charset=utf-8', body: open ? Buffer.from(local(b.toString('utf8'))) : b, cache: op === 'menu' && r.status === 200 ? 'private, max-age=604800' : 'no-store', headers: cookies(r) });
       } catch (e) { lost(); }
     }
@@ -560,6 +572,8 @@ function create(ctx) {
       if (online) lost();
       return answer({ de: 'u' + who.id, name: who.name, kind: 'equipe', user: true }, u.searchParams.get('op') || '', u.searchParams, method === 'POST' ? body || {} : null);
     },
+    /** Alguém mexeu no salão pelo painel deste computador, que fala direto com a loja: a cópia é refeita já. */
+    nudge() { if (cfg && online) soon(30); },
     /** Endereço novo na rede: os aparelhos precisam abrir o de agora. Depois de avisar, passa a valer. */
     moved: () => !!(cfg && cfg.ip && ip && cfg.ip !== ip), sawMove() { if (cfg) { cfg.ip = ip; V.write('ponte', JSON.stringify(cfg)); change(); } },
     drop(ref) { queue = queue.filter((q) => q.ref !== ref || q.st !== 'refused'); saveQueue(); change(); },

@@ -68,7 +68,7 @@ function ses() {
   const all = { urls: ['http://*/*', 'https://*/*'] }, posts = new Map();
   s.webRequest.onBeforeRequest(all, (d, cb) => { if (d.method === 'POST' && /Frame$/.test(d.resourceType) && mine(d.url)) { posts.set(d.id, { url: d.url, data: d.uploadData || [], page: (panel && panel.webContents.getURL()) || d.url }); if (posts.size > 20) posts.delete(posts.keys().next().value); } cb({}); });
   s.webRequest.onBeforeSendHeaders(all, (d, cb) => { const p = posts.get(d.id); if (p) p.type = d.requestHeaders['Content-Type'] || ''; cb({ requestHeaders: d.requestHeaders }); });
-  s.webRequest.onCompleted(all, (d) => { posts.delete(d.id); if (off) off.seen(d); });
+  s.webRequest.onCompleted(all, (d) => { posts.delete(d.id); if (off) off.seen(d); if (hub && d.method === 'POST' && d.statusCode === 200 && mine(d.url)) hub.nudge(); });
   s.webRequest.onErrorOccurred(all, (d) => {
     const p = posts.get(d.id);
     posts.delete(d.id);
