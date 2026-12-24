@@ -40,9 +40,18 @@ function header(file) {
   const end = s.indexOf('\n', MAGIC.length);
   return { ...JSON.parse(Buffer.from(s.slice(MAGIC.length, end), 'latin1').toString('utf8')), at: end + 1 };
 }
+/** A conta da senha é lenta de propósito: por cópia aberta ela é feita uma vez por sal, não uma vez por foto. */
+const opened = new WeakMap();
+function unkey(k, salt) {
+  if (k.pass === undefined) return Buffer.from(k.key, 'hex');
+  if (!opened.has(k)) opened.set(k, new Map());
+  const m = opened.get(k);
+  if (!m.has(salt)) m.set(salt, master(k.pass, Buffer.from(salt, 'hex')));
+  return m.get(salt);
+}
 /** Conteúdo aberto, como stream. k: { key } do cofre ou { pass } digitada. */
 async function unlock(file, k) {
-  const h = header(file), size = fs.statSync(file).size, m = k.pass !== undefined ? await master(k.pass, Buffer.from(h.salt, 'hex')) : Buffer.from(k.key, 'hex'), d = crypto.createDecipheriv('aes-256-gcm', derive(m, Buffer.from(h.nonce, 'hex')), Buffer.from(h.iv, 'hex'));
+  const h = header(file), size = fs.statSync(file).size, m = await unkey(k, h.salt), d = crypto.createDecipheriv('aes-256-gcm', derive(m, Buffer.from(h.nonce, 'hex')), Buffer.from(h.iv, 'hex'));
   if (size < h.at + 16) throw fail('A cópia está incompleta.', 'broken');
   const tag = Buffer.alloc(16), fd = fs.openSync(file, 'r'); try { fs.readSync(fd, tag, 0, 16, size - 16); } finally { fs.closeSync(fd); }
   d.setAuthTag(tag);

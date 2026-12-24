@@ -38,13 +38,15 @@ function bar() {
   $('[data-logo]').hidden = !S.logo;
   $('[data-nav]').hidden = S.mode !== 'panel' || !S.booted;
   const q = S.queue.length, stuck = S.queue.filter((i) => i.st !== 'wait').length, chip = $('[data-chip]'), bad = S.printers.find((p) => HELP[p.state]);
-  const [k, t, v] = !S.ready ? ['', '', 'home'] : stuck ? ['bad', many(stuck, 'para conferir', 'para conferir'), 'queue'] : S.busy ? ['run', 'Enviando', 'queue'] : !S.online ? ['off', q ? `Sem internet, ${q} para enviar` : 'Sem internet', q ? 'queue' : 'home'] : S.login ? ['off', 'Falta entrar', 'panel'] : q ? ['off', `${q} para enviar`, 'queue'] : S.copy.run ? ['run', 'Fazendo a cópia', 'copy'] : S.copy.err && S.copy.on ? ['off', 'Cópia não feita', 'copy'] : S.update.state === 'ready' ? ['new', 'Versão nova', 'options'] : ['ok', 'Em dia', 'home'];
+  const [k, t, v] = !S.ready ? ['', '', 'home'] : stuck ? ['bad', many(stuck, 'para conferir', 'para conferir'), 'queue'] : S.hub.on && S.hub.refused.length ? ['bad', many(S.hub.refused.length, 'pedido não entrou', 'pedidos não entraram'), 'mesas'] : S.busy ? ['run', 'Enviando', 'queue'] : !S.online ? ['off', q ? `Sem internet, ${q} para enviar` : 'Sem internet', q ? 'queue' : 'home'] : S.login ? ['off', 'Falta entrar', 'panel'] : q ? ['off', `${q} para enviar`, 'queue'] : S.copy.run ? ['run', 'Fazendo a cópia', 'copy'] : S.copy.err && S.copy.on ? ['off', 'Cópia não feita', 'copy'] : S.update.state === 'ready' ? ['new', 'Versão nova', 'options'] : ['ok', 'Em dia', 'home'];
   chip.hidden = !t; chip.dataset.k = k; chip.dataset.show = v;
   paint(chip, `<i></i><span>${esc(t)}</span>`);
   const pc = $('[data-chip-print]');
   pc.hidden = !bad;
   if (bad) paint(pc, `<i></i><span>${esc(HELP[bad.state][0])}</span>`);
   pc.dataset.k = 'bad';
+  const nm = $('[data-nm]'), no = S.hub.refused ? S.hub.refused.length : 0;
+  $('[data-tabm]').hidden = !S.hub.can && !S.hub.on; nm.hidden = !no; nm.textContent = no; nm.dataset.bad = '1';
   const n = $('[data-n]'); n.hidden = !q; n.textContent = q; n.dataset.bad = stuck ? '1' : '';
 }
 
@@ -97,6 +99,41 @@ function queue() {
   paint(box, n ? S.queue.map(qitem).join('') : `<div class="none big"><svg viewBox="0 0 200 130" aria-hidden="true"><path class="tr-b" d="M38 76l18-34h88l18 34v34a8 8 0 0 1-8 8H46a8 8 0 0 1-8-8z"/><path class="tr-l" d="M38 76h38a24 18 0 0 0 48 0h38"/><g class="tr-ok"><circle cx="100" cy="36" r="20"/><path d="M91 36l7 7 12-14"/></g></svg><b>Nada para enviar</b><p>Tudo o que foi salvo já está na loja.</p></div>`);
 }
 
+/* ------------------------------------------------------------------ restaurante sem internet */
+const HALL = `<svg class="hl" viewBox="0 0 640 380" role="img" aria-label="O computador da loja ligado ao tablet da mesa e à cozinha">
+  <path class="hl-f" d="M24 338h592"/>
+  <path class="hl-w w1" d="M270 236C226 214 214 208 184 222"/><path class="hl-w w2" d="M372 226C416 206 432 200 466 204"/><path class="hl-w up" d="M320 142V92"/><path class="hl-x" d="M307 104l26 26M333 104l-26 26"/>
+  <g class="hl-shop"><path class="a" d="M270 40h100v42H270z"/><path class="b" d="M262 40l12-24h92l12 24z"/><path class="c" d="M262 40a10 10 0 0 0 19.300 0a10 10 0 0 0 19.300 0a10 10 0 0 0 19.400 0a10 10 0 0 0 19.300 0a10 10 0 0 0 19.300 0a10 10 0 0 0 19.400 0z"/><path class="d" d="M330 54h22v28h-22zM286 56h30v14h-30z"/></g>
+  <g class="hl-pc"><path class="g" d="M298 290h44l9 26h-62z"/><path class="o" d="M224 316h192v22H224z"/><path class="top" d="M214 306h212v12H214z"/><rect class="k" x="232" y="148" width="176" height="144" rx="14"/><rect class="s" x="242" y="158" width="156" height="118" rx="7"/><path class="m" d="M242 165a7 7 0 0 1 7-7h22v118h-22a7 7 0 0 1-7-7z"/>
+    <g class="t"><rect x="284" y="172" width="28" height="24" rx="6"/><rect class="on" x="320" y="172" width="28" height="24" rx="6"/><rect x="356" y="172" width="28" height="24" rx="6"/><rect class="on" x="284" y="204" width="28" height="24" rx="6"/><rect x="320" y="204" width="28" height="24" rx="6"/><rect class="on" x="356" y="204" width="28" height="24" rx="6"/><path d="M284 244h64M284 258h40"/></g></g>
+  <g class="hl-table"><path class="l" d="M112 262v76M88 338h48"/><path class="o" d="M36 254h152a6 6 0 0 1 0 12H36a6 6 0 0 1 0-12z"/><g class="tb"><path class="st" d="M132 254l-10-14"/><rect class="k" x="84" y="180" width="92" height="68" rx="9" transform="rotate(-6 130 214)"/><g transform="rotate(-6 130 214)"><rect class="s" x="91" y="187" width="78" height="54" rx="4"/><circle class="p" cx="110" cy="207" r="11"/><path class="i" d="M128 201h32M128 211h20"/><rect class="q" x="98" y="226" width="64" height="9" rx="4"/></g></g><path class="cup" d="M50 226h22l-3 28H53z"/><path class="cu2" d="M52 237h18l-2 17H54z"/><path class="str" d="M62 226l6-20"/></g>
+  <g class="hl-kit"><path class="hood" d="M490 86h76l22 40H468z"/><path class="hood2" d="M508 56h40v30h-40z"/><rect class="k" x="472" y="146" width="112" height="78" rx="9"/><rect class="s2" x="480" y="154" width="96" height="62" rx="4"/><g class="tk"><rect class="t1" x="486" y="160" width="26" height="50" rx="4"/><rect class="t2" x="516" y="160" width="26" height="50" rx="4"/><rect class="t3" x="546" y="160" width="26" height="50" rx="4"/><path d="M491 169h16M491 178h11M491 187h16M521 169h16M521 178h11M551 169h16M551 178h11M551 187h14"/></g><path class="o" d="M448 286h160v52H448z"/><path class="top" d="M440 276h176v12H440z"/><g class="pan"><path class="pn" d="M500 262h56v14h-56z"/><path class="hd" d="M556 266h28"/><path class="steam" d="M514 252c0-8 7-8 7-16M534 252c0-8 7-8 7-16"/></g></g>
+  <g class="hl-go"><circle class="g1" r="7"/><circle class="g2" r="7"/></g></svg>`;
+const KD = { Tablet: '<rect x="4" y="5" width="16" height="13" rx="2.500"/><path d="M10.500 15.500h3"/>', Celular: '<rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M11 18h2"/>', Cozinha: '<path d="M5 11h14v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4zM3 11h18M9 7c0-1.500 1.200-1.500 1.200-3M13.500 7c0-1.500 1.200-1.500 1.200-3"/>' };
+const HERR = { port: ['Outro programa está usando este lugar', 'Feche o aplicativo e abra de novo. Se continuar, reinicie o computador.'], other: ['Outro computador assumiu', 'O restaurante sem internet foi ligado em outro computador da loja. Só um cuida do salão por vez.'], off: ['O pedido na mesa está desligado', 'Ligue de novo em Mais ferramentas, no painel da loja.'] };
+function hallSay() {
+  const h = S.hub, a = h.near;
+  if (h.err) return ['bad', 'stop', ...HERR[h.err], h.err === 'other' ? '<button class="btn" data-do="hubOn">Usar este computador</button>' : ''];
+  if (!h.url) return ['off', 'calm', 'Este computador está sem rede', 'Ligue o cabo ou o Wi-Fi da loja. Não precisa ter internet, só a rede.', ''];
+  if (!h.online) return ['off', 'calm', 'Sem internet, o salão continua', h.wait ? `${many(h.wait, 'pedido ou conta guardado', 'pedidos e contas guardados')} neste computador. A loja recebe tudo, na ordem, quando a conexão voltar.` : 'Mesas, cozinha e garçons seguem por este computador.', ''];
+  if (!a) return ['on', '', 'Agora, abra nos aparelhos', 'No navegador do tablet, da tela da cozinha e do celular do garçom, digite este endereço. Todos precisam estar no Wi-Fi da loja.', ''];
+  return ['on', '', 'O salão não para sem internet', `${many(a, 'aparelho usa', 'aparelhos usam')} este computador. Se a conexão cair, eles continuam pedindo.`, ''];
+}
+function mesas() {
+  const h = S.hub, box = $('[data-mesas]');
+  if (!h.on) {
+    const no = !S.online ? 'Para ligar, este computador precisa de internet. Depois ele funciona sem ela.' : h.can !== 2 ? 'Peça para quem cuida de Mesas e cardápio entrar neste computador.' : '';
+    paint(box, `<div class="cp"><div class="stage cp__art hall" data-m="off">${HALL}</div><div class="setup__box"><h1>O restaurante continua quando a internet cai</h1><p>Este computador passa a atender os tablets das mesas, a cozinha e os celulares do garçom. Pedido, preparo e conta seguem pelo Wi-Fi da loja, e tudo vai para o sistema quando a conexão voltar.</p>${no ? `<p class="note">${no}</p>` : ''}<div class="acts"><button class="btn wide" data-do="hubOn"${no ? ' disabled' : ''}>Ligar neste computador</button></div></div></div>`);
+    return;
+  }
+  const [m, mood, t, p, b] = hallSay(), addr = h.url.replace('http://', '');
+  const late = h.refused.map((r) => `<article class="qi" data-st="refused"><header><div><h2>${esc(r.say)}</h2><small>${esc([at(r.at), r.by].filter(Boolean).join(', '))}</small></div><span class="tag2 bad">Não entrou na loja</span></header><p class="why">${esc(r.why)}</p><div class="acts"><button class="btn sm" data-do="hubRetry" data-ref="${esc(r.ref)}">Tentar de novo</button><button class="btn alt sm" data-do="hubDrop" data-ref="${esc(r.ref)}">Já resolvi</button></div></article>`).join('');
+  const devs = h.devs.slice().sort((x, y) => y.at - x.at || x.n.localeCompare(y.n, 'pt-BR', { numeric: true })).map((d) => { const on = d.at > Date.now() - 90000; return `<li${on ? ' class="on"' : ''}><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${KD[d.k] || KD.Tablet}</svg></i><span><b>${esc(d.n)}</b><small>${on ? 'Ligado agora' : d.at ? 'Visto ' + ago(d.at) : 'Ainda não abriu aqui'}</small></span></li>`; }).join('');
+  paint(box, `<div class="cp on hl-on"><div class="stage" data-mood="${mood}"><div class="stage__art cp__art hall" data-m="${m}">${HALL}</div><div class="stage__say"><h1>${esc(t)}</h1><p>${esc(p)}</p>${b ? `<div class="acts">${b}</div>` : ''}${h.url && !h.err ? `<div class="addr">${h.qr ? `<svg viewBox="-2 -2 ${h.qr.n + 4} ${h.qr.n + 4}" role="img" aria-label="QR Code do endereço" shape-rendering="crispEdges"><path d="${h.qr.d}"/></svg>` : ''}<div><b>${esc(addr)}</b><small>${h.was ? `O endereço mudou: antes era ${esc(h.was)}. Abra o novo nos aparelhos e peça ao técnico da internet para fixar o endereço deste computador.` : 'Digite no navegador ou aponte a câmera.'}</small>${h.was ? '<button class="link" data-do="hubMoved">Já troquei nos aparelhos</button>' : ''}</div></div>` : ''}</div></div>
+    <div class="side hl-side">${late ? `<div class="hl-late">${late}</div>` : ''}<div class="side__h"><h2>Aparelhos do salão</h2><span>${h.devs.length ? `${h.near} de ${h.devs.length}` : ''}</span></div>${devs ? `<ul class="hl-devs">${devs}</ul>` : '<div class="none slim"><p>Nenhum aparelho ligado. No painel, abra Mesas e cardápio, Tablets e telas, para gerar o código de cada um.</p></div>'}
+    <p class="hl-tip">${h.near ? 'Deixe este computador ligado durante o atendimento.' : 'Se o Windows perguntar, toque em Permitir acesso. Sem isso os aparelhos não chegam até aqui.'}</p><button class="link" data-do="hubOff">Desligar o restaurante sem internet</button></div></div>`);
+}
+
 /* ------------------------------------------------------------------ cópia da loja */
 const CASE = '<svg class="cs" viewBox="0 0 320 230" role="img" aria-label="Caixa com a cópia da loja"><path class="cs-f" d="M28 208h264"/><g class="cs-in"><rect class="c3" x="112" y="60" width="96" height="70" rx="8"/><path class="c3l" d="M126 78h50M126 92h68M126 106h36"/><rect class="c2" x="92" y="44" width="64" height="84" rx="8"/><path class="c2l" d="M104 104l14-18 12 14 8-9 10 13zM136 66a5 5 0 1 1 0 .1"/></g><path class="cs-b" d="M70 116h180v82a10 10 0 0 1-10 10H80a10 10 0 0 1-10-10z"/><path class="cs-e" d="M62 104h196a6 6 0 0 1 6 6v16H56v-16a6 6 0 0 1 6-6z"/><g class="cs-k"><path d="M147 158v-9a13 13 0 0 1 26 0v9"/><rect x="138" y="157" width="44" height="33" rx="8"/><circle cx="160" cy="171" r="4"/><path d="M160 174v7"/></g></svg>';
 let chosen = '';
@@ -146,6 +183,9 @@ $('[data-opts]').addEventListener('change', (e) => { if (e.target.dataset.opt) a
 /* ------------------------------------------------------------------ cliques */
 FORMS.pick = async (f, v) => { const r = await act('resolve', { id: f.dataset.pick, picks: v }); if (r.ok) toast('Escolha guardada.'); document.activeElement.blur(); };
 Object.assign(DO, {
+  async hubOn(b) { const r = await act('hubOn', {}, b); if (r.ok) toast('Ligado. Agora abra o endereço nos aparelhos.'); },
+  hubOff() { confirmDlg('Desligar o restaurante sem internet?', 'Os aparelhos ligados por este endereço param. Para continuar usando, abra neles o endereço da loja.', 'Desligar', 'hubOff2'); }, async hubOff2() { await act('hubOff'); dlgClose(); },
+  hubDrop: (b) => act('hubDrop', { ref: b.dataset.ref }, b), hubRetry: (b) => act('hubRetry', { ref: b.dataset.ref }, b), hubMoved: () => act('hubMoved'),
   syncNow: (b) => act('sync', {}, b), flip: () => act('pause', { on: !S.paused }),
   qopen: (b) => act('item', { id: b.dataset.id }), qretry: (b) => act('retry', { id: b.dataset.id }, b),
   qdrop(b) { const i = S.queue.find((x) => x.id === b.dataset.id); if (b.dataset.ok) return act('discard', { id: i.id }); confirmDlg('Descartar esta alteração?', `O que foi salvo em ${esc(i.name || i.title)} ${at(i.at)} não vai para a loja. Não dá para recuperar depois.`, 'Descartar', 'qdrop2'); dlg.dataset.id = i.id; },
@@ -168,7 +208,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dlg.open && S && S.ready && S.mode === 'gestor') act('show', { v: 'panel' }); });
 
 /* ------------------------------------------------------------------ */
-Object.assign(VIEWS, { top: bar, home: ghome, queue, copy: copyView, printers: gprinters, options: goptions, enter, load() { paint($('[data-loadlogo]'), S.logo ? `<img src="${esc(S.logo)}" alt="">` : `<b>${esc(S.store)}</b>`); } });
+Object.assign(VIEWS, { top: bar, home: ghome, queue, mesas, copy: copyView, printers: gprinters, options: goptions, enter, load() { paint($('[data-loadlogo]'), S.logo ? `<img src="${esc(S.logo)}" alt="">` : `<b>${esc(S.store)}</b>`); } });
 let asked = '';
 function place() {
   document.body.dataset.mode = !S.ready ? 'enter' : S.mode;

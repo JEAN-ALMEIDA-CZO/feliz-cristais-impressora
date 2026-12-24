@@ -1,0 +1,172 @@
+/* A central do restaurante (src/hub.js) com uma loja de mentira: tests/salao.json é o salão e o cardápio que a loja de teste mandou de verdade */
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const { Vault } = require('../src/vault');
+const Hub = require('../src/hub');
+const C = require('../shared/mesa-core');
+const LOJA = 'https://loja.test', FEITO = JSON.parse(fs.readFileSync(path.join(__dirname, 'salao.json'), 'utf8'));
+const safe = { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from('X' + s), decryptString: (b) => b.toString().slice(1) };
+const sec = () => Math.floor(Date.now() / 1000), copy = (o) => JSON.parse(JSON.stringify(o));
+const wait = async (f, ms = 4000) => { const t = Date.now() + ms; while (Date.now() < t) { if (await f()) return true; await new Promise((r) => setTimeout(r, 15)); } return false; };
+
+function mundo() {
+  const m = { up: true, cut: false, st: copy(FEITO.estado), refs: new Set(), got: [], prints: [], events: [], no: {}, n: 90, dir: fs.mkdtempSync(path.join(os.tmpdir(), 'hub-')) };
+  m.st.loja.paper = 0;
+  const key = crypto.randomBytes(24).toString('hex');
+  const say = (d, h = {}) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json', ...h } });
+  m.fetch = async (u, o = {}) => {
+    if (!m.up) throw new TypeError('sem rede');
+    const q = new URL(u), op = q.searchParams.get('op'), as = q.searchParams.get('como'), b = o.body ? JSON.parse(o.body.toString()) : {};
+    if (q.pathname === '/mesa') return new Response(`<title>Mesa</title><link rel="stylesheet" href="${LOJA}/assets/css/mesa.css?v=1"><link rel="stylesheet" href="/fontes?f=0123456789abcdef&amp;v=2"><div data-mode="${/fcmesa_d/.test((o.headers || {}).Cookie || '') ? 'tablet' : 'ligar'}"></div>`, { status: 200, headers: { 'content-type': 'text/html' } });
+    if (/\/(assets\/css\/mesa\.css|fontes)$/.test(q.pathname)) return new Response(`@font-face{src:url(${LOJA}/uploads/f.woff2)}`, { status: 200, headers: { 'content-type': 'text/css' } });
+    if (q.pathname !== '/mesa_api') return new Response('', { status: 404 });
+    if (op === 'ligar') {
+      const tok = crypto.randomBytes(24).toString('hex'), d = { 1: { k: 'mesa', c: m.st.tables[1].c, n: 'Tablet' }, 2: { k: 'tela', st: 'cozinha', n: 'Cozinha' }, 3: { k: 'garcom', n: 'Rafa' } }[b.code];
+      m.st.devs.push({ i: ++m.n, h: crypto.createHash('sha256').update(tok).digest('hex'), c: '', st: '', at: 0, ...d });
+      return say({ ok: 1, go: '/mesa' }, { 'set-cookie': `fcmesa_d=${tok}; Path=/; Domain=loja.test; Secure; HttpOnly` });
+    }
+    if (as !== 'hub') return say({ ok: 1, direto: 1 });
+    assert.match(o.headers.Cookie, new RegExp('fcmesa_d=' + key));
+    if (op === 'menu') return say({ ok: 1, h: 'm1', menu: FEITO.cardapio });
+    if (op === 'estado') return say({ ok: 1, now: sec(), ...m.st, v: crypto.createHash('md5').update(JSON.stringify(m.st)).digest('hex') });
+    const res = b.eventos.map((e) => {
+      if (m.refs.has(e.ref)) return { ref: e.ref, ok: 1, again: 1 };
+      if (m.no[e.t]) return { ref: e.ref, ok: 0, error: m.no[e.t] };
+      m.refs.add(e.ref); m.got.push(e); C.apply(m.st, copy(e), e.at);
+      return { ref: e.ref, ok: 1 };
+    });
+    if (m.cut) { m.cut = false; m.up = false; throw new TypeError('caiu antes da resposta'); }
+    return say({ ok: 1, res });
+  };
+  m.open = async (first) => {
+    m.hub = Hub.create({ vault: new Vault(m.dir, safe), base: () => LOJA, fetch: (...a) => m.fetch(...a), print: (d, r) => { m.prints.push([r, d]); return true; }, roles: () => ['caixa', 'cozinha'], on: (e, d) => m.events.push([e, d]), addr: () => '127.0.0.1', host: '127.0.0.1', port: 18787 });
+    if (first) await m.hub.link({ key, cookie: 'fcmesa_d' }); else await m.hub.start();
+    m.port = +new URL(m.hub.url()).port;
+    return m.hub;
+  };
+  m.req = (p, { cookie = '', body, h = {} } = {}) => new Promise((ok, no) => {
+    const r = http.request({ host: '127.0.0.1', port: m.port, path: p, method: body ? 'POST' : 'GET', agent: false, headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body ? { 'Content-Type': 'application/json', 'X-Mesa': '1' } : {}), ...h } }, (s) => { const l = []; s.on('data', (d) => l.push(d)).on('end', () => { const t = Buffer.concat(l).toString(); let j = null; try { j = JSON.parse(t); } catch (e) { /* página */ } ok({ s: s.statusCode, h: s.headers, t, j }); }); });
+    r.on('error', no); if (body) r.write(JSON.stringify(body)); r.end();
+  });
+  m.pair = async (code) => { const r = await m.req('/mesa_api?op=ligar', { body: { code } }); m.set = r.h['set-cookie'][0]; return m.set.split(';')[0]; };
+  m.send = async (cookie, como, ...evs) => (await m.req('/mesa_api?op=ev&como=' + como, { cookie, body: { eventos: evs.map((e) => ({ ref: C.uid(), at: sec(), ...e })) } })).j.res;
+  m.state = async (cookie, como) => (await m.req(`/mesa_api?op=${como === 'tablet' ? 'mesa' : 'estado'}&como=${como}`, { cookie })).j;
+  return m;
+}
+const item = (n) => FEITO.cardapio.items.find((i) => i.n.startsWith(n));
+const line = (n, q = 1, u = C.uid()) => ({ u, i: item(n).i, g: 0, q, o: (item(n).o || []).flatMap((g) => g.l.slice(0, g.a).map((o) => [o.i, 1])), n: '', l: 0, al: '' });
+async function salao() { const m = mundo(); await m.open(true); await wait(() => m.hub.info().menu); m.tab = await m.pair('1'); m.kds = await m.pair('2'); m.gar = await m.pair('3'); return m; }
+
+test('abre só o que é do salão, sem levar nada do painel', async () => {
+  const m = await salao();
+  assert.equal((await m.req('/')).h.location, '/mesa');
+  assert.ok(!/secure|domain/i.test(m.set), 'cookie vale no endereço sem cadeado: ' + m.set);
+  const p = await m.req('/mesa', { cookie: m.tab });
+  assert.match(p.t, /data-mode="tablet"/);
+  assert.ok(!p.t.includes(LOJA), 'a página usa os arquivos daqui');
+  assert.equal((await m.req('/assets/css/mesa.css?v=1')).s, 200);
+  assert.equal((await m.req('/fontes?f=0123456789abcdef&v=2')).s, 200);
+  for (const x of ['/dashboard/orders', '/config.php', '/fontes?f=../x', '/assets/../config.php', '/dashboard/gestor?op=dados']) assert.ok((await m.req(x, { cookie: m.gar })).s >= 400, x);
+  assert.equal((await m.req('/mesa', { h: { Host: 'outro.com' } })).s, 403);
+  assert.equal((await m.req('/mesa_api?op=estado&como=equipe', { cookie: m.gar })).s, 403);
+  assert.equal((await m.req('/mesa_api?op=ev&como=tela', { cookie: m.kds, body: { eventos: [] }, h: { 'X-Mesa': '' } })).s, 400);
+  assert.ok((await m.state(m.gar, 'garcom')).direto, 'com internet quem responde é a loja');
+  await m.hub.stop(false);
+});
+test('sem internet: pede, prepara, leva e a loja recebe tudo uma vez, na ordem', async () => {
+  const m = await salao();
+  await m.req('/mesa', { cookie: m.tab });
+  m.up = false;
+  const l1 = line('Hambúrguer duplo'), l2 = { ...line('Refrigerante', 2), p: 0.01 }, ev = { ref: C.uid(), t: 'pedir', round: C.uid(), who: '', items: [l1, l2] };
+  assert.ok((await m.send(m.tab, 'tablet', { t: 'abrir', people: 2 }))[0].ok);
+  assert.equal(m.hub.isOnline(), false);
+  assert.ok((await m.send(m.tab, 'tablet', ev))[0].ok);
+  assert.equal((await m.send(m.tab, 'tablet', ev))[0].again, 1, 'tocar duas vezes não repete');
+  let k = await m.state(m.kds, 'tela');
+  assert.equal(k.items.find((i) => i.u === l1.u).s, 'fila');
+  assert.equal(k.items.find((i) => i.u === l2.u).p, item('Refrigerante').p, 'preço é o do cardápio, não o que veio do aparelho');
+  assert.ok((await m.send(m.kds, 'tela', { t: 'iniciar', u: [l1.u] }, { t: 'pronto', u: [l2.u] })).every((r) => r.ok));
+  assert.ok((await m.send(m.gar, 'garcom', { t: 'entregar', u: [l2.u] }))[0].ok);
+  assert.ok(!(await m.send(m.gar, 'garcom', { t: 'cancelar', u: [l1.u] }))[0].ok, 'garçom não tira o que a cozinha começou');
+  assert.ok(!(await m.send(m.kds, 'tela', { t: 'acabou', i: 0 }))[0].ok);
+  assert.match((await m.req('/mesa', { cookie: m.tab })).t, /data-mode="tablet"/, 'tela guardada');
+  assert.equal(m.got.length, 0);
+  m.up = true;
+  assert.ok(await m.hub.settle());
+  assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'pedir', 'iniciar', 'pronto', 'entregar']);
+  assert.deepEqual([...new Set(m.got.map((e) => /^d\d+$/.test(e.de)))], [true], 'cada toque leva quem fez');
+  assert.equal(m.hub.info().left, 0);
+  assert.ok((await m.state(m.kds, 'tela')).direto);
+  await m.hub.stop(false);
+});
+test('o computador reinicia no meio da queda e nada se perde; o que fica no disco é trancado', async () => {
+  const m = await salao();
+  m.up = false;
+  const l = line('Xis salada');
+  await m.send(m.tab, 'tablet', { t: 'abrir', people: 1 }, { t: 'pedir', round: C.uid(), who: '', items: [{ ...l, n: 'sem cebola nenhuma' }] });
+  await m.hub.stop(false);
+  for (const f of fs.readdirSync(m.dir)) assert.ok(!/cebola nenhuma|Xis salada/.test(fs.readFileSync(path.join(m.dir, f), 'latin1')), f);
+  await m.open();
+  assert.equal((await m.state(m.kds, 'tela')).items.find((i) => i.u === l.u).nt, 'sem cebola nenhuma');
+  m.up = true;
+  assert.ok(await m.hub.settle());
+  assert.equal(m.got.filter((e) => e.t === 'pedir').length, 1);
+  await m.hub.stop(false);
+});
+test('a internet cai de novo na hora de entregar: a loja não recebe em dobro', async () => {
+  const m = await salao();
+  m.up = false;
+  await m.send(m.tab, 'tablet', { t: 'abrir', people: 1 }, { t: 'pedir', round: C.uid(), who: '', items: [line('Batata frita')] });
+  m.up = true; m.cut = true;
+  await m.hub._.tick();
+  assert.equal(m.hub.isOnline(), false);
+  assert.equal(m.hub.info().left, 2, 'sem resposta, continua guardado');
+  m.up = true;
+  assert.ok(await m.hub.settle());
+  assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'pedir']);
+  await m.hub.stop(false);
+});
+test('o que a loja recusa fica à vista, com o motivo, e dá para tentar de novo', async () => {
+  const m = await salao();
+  m.up = false;
+  await m.send(m.tab, 'tablet', { t: 'abrir', people: 1 }, { t: 'pedir', round: C.uid(), who: '', items: [line('Pudim')] }, { t: 'chamar', why: 'garcom', x: '', u: C.uid() });
+  m.no.pedir = 'O caixa está fechado.';
+  m.up = true;
+  assert.ok(await m.hub.settle());
+  let [r] = m.hub.info().refused;
+  assert.equal(r.why, 'O caixa está fechado.');
+  assert.match(r.say, /Mesa 2/);
+  assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'chamar'], 'o resto passa');
+  assert.ok(m.events.some(([e, n]) => e === 'late' && n === 1), 'avisa a pessoa');
+  delete m.no.pedir;
+  m.hub.retry(r.ref);
+  assert.ok(await m.hub.settle());
+  assert.equal(m.hub.info().refused.length, 0);
+  assert.equal(m.got.at(-1).t, 'pedir');
+  await m.hub.stop(false);
+});
+test('Wi-Fi com página de login não é internet', async () => {
+  const m = await salao(), real = m.fetch;
+  m.fetch = async () => new Response('<html>Entre na rede</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+  const r = await m.state(m.kds, 'tela');
+  assert.ok(r.ok && r.local, 'responde com o salão guardado');
+  assert.equal(m.hub.isOnline(), false);
+  m.fetch = real;
+  assert.ok(await m.hub.settle());
+  await m.hub.stop(false);
+});
+test('Pix sem internet é igual ao da loja', () => {
+  assert.equal(Hub.pixCode({ key: 'chapa@example.com', name: 'Chapa & Brasa', city: 'Itapema', value: 37.9, id: 'MESA12' }), '00020126390014br.gov.bcb.pix0117chapa@example.com520400005303986540537.905802BR5913CHAPA   BRASA6007ITAPEMA62100506MESA1263049763');
+});
+test('as regras do salão são as mesmas da loja', (t) => {
+  const site = [process.env.SITE, path.join(__dirname, '../../feliz-cristais-site'), path.join(__dirname, '../../htdocs/feliz-cristais')].filter(Boolean).map((d) => path.join(d, 'assets/js/mesa-core.js')).find((f) => fs.existsSync(f));
+  if (!site) return t.skip('a pasta da loja não está neste computador');
+  const text = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(text(path.join(__dirname, '../shared/mesa-core.js')) === text(site), 'copie assets/js/mesa-core.js da loja para shared/mesa-core.js');
+});

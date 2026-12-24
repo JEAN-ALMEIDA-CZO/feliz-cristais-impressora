@@ -20,6 +20,18 @@ Quem tem a versão 2 do Feliz Cristais Gestão recebe a 3 sozinho: endereço, im
   Cada cópia é aberta e conferida depois de gravar. Ficam as 7 últimas e uma por semana do último mês.
 - **Impressão**: o mesmo motor do Acendia Impressão. A chave da loja entra sozinha com o login.
 
+### Restaurante sem internet
+
+Para a loja com o módulo **Pedido na mesa**. Na aba **Restaurante**, um toque liga a central: este computador passa a atender os tablets das mesas,
+a tela da cozinha e os celulares do garçom pelo Wi-Fi da loja, no endereço que aparece na tela (porta 8787).
+
+- Com internet, a central só repassa: quem responde é a loja.
+- Sem internet, ela responde com o salão guardado, anota cada toque no cofre antes de confirmar e imprime a conta e o pedido da cozinha nas impressoras daqui.
+- Quando a internet volta, os toques vão para a loja na ordem em que aconteceram, uma vez só. O que a loja não aceitar fica na aba, com o motivo e o botão de tentar de novo.
+- Só aparelho ligado pelo painel entra, só pela rede da loja, e nada do painel abre por esse endereço.
+
+As regras do salão (`shared/mesa-core.js`) são as mesmas do site: o arquivo é cópia de `assets/js/mesa-core.js` da loja, e `tests/hub.test.js` avisa quando um muda e o outro não.
+
 ## Acendia Impressão
 
 - Liga na loja com o código de 6 números mostrado em *Impressão* no painel.
@@ -40,7 +52,7 @@ No Mac, a atualização automática também depende desse certificado: até lá,
 | Pasta | O que tem |
 |---|---|
 | `shared/` | motor de impressão (comandos da térmica, fila, transporte) e a base das telas (`shared/ui`) |
-| `src/` | Gestor: janela, trabalho sem internet (`offline.js`, `forms.js`, `consulta.js`), cópia (`backup.js`), cofre local (`vault.js`) |
+| `src/` | Gestor: janela, trabalho sem internet (`offline.js`, `forms.js`, `consulta.js`), cópia (`backup.js`), cofre local (`vault.js`), restaurante sem internet (`hub.js`) |
 | `impressao/` | Acendia Impressão |
 | `gestor/` | instalador do Gestor da loja |
 | `tests/` | testes com loja e impressora de mentira |
@@ -57,7 +69,7 @@ npm test                  # testes sem janela
 npm run dist              # também: dist:gestor e dist:impressao
 ```
 
-Testes com janela, contra uma loja local: `tests/e2e-gestor.js` e `tests/e2e-impressao.js` (as variáveis estão no começo de cada arquivo).
+Testes com janela, contra uma loja local: `tests/e2e-gestor.js`, `tests/e2e-restaurante.js` e `tests/e2e-impressao.js` (as variáveis estão no começo de cada arquivo).
 
 ## Lançar uma versão nova
 

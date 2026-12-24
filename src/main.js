@@ -3,12 +3,13 @@
  *   Uma janela só: a barra do alto é do aplicativo, embaixo fica o painel. Pela barra se chega ao que é do computador (o que falta enviar,
  *   cópia local, impressora e ajustes).
  *   Sem internet      offline.js responde com o que está guardado e segura as alterações numa fila; consulta.js mostra os cadastros
+ *   Restaurante       hub.js: tablets, cozinha e celulares do garçom passam por este computador e continuam sem internet
  *   Cópia da loja     backup.js, todo dia, na pasta ou no pendrive que a pessoa escolher
  *   Impressão         ../shared, o mesmo motor do Acendia Impressão
  * O mesmo código sai com dois nomes: Feliz Cristais Gestão (package.json) e Gestor da loja (gestor/electron-builder.json).
  */
 'use strict';
-const { app, BrowserWindow, WebContentsView, Tray, Menu, ipcMain, nativeImage, Notification, shell, dialog, session, safeStorage } = require('electron');
+const { app, BrowserWindow, WebContentsView, Tray, Menu, ipcMain, nativeImage, Notification, shell, dialog, session, safeStorage, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -16,6 +17,7 @@ const crypto = require('crypto');
 const PKG = require('../package.json');
 const { Vault } = require('./vault');
 const Offline = require('./offline');
+const Hub = require('./hub');
 const Backup = require('./backup');
 const legacy = require('./legacy');
 const inPage = require('./page');
@@ -25,6 +27,7 @@ const makeLogo = require('../shared/logo');
 const { Engine } = require('../shared/engine');
 const { StoreClient, cleanSite } = require('../shared/store-client');
 const { writeSafe, read } = require('../shared/spool');
+const { qrMake } = require('../shared/bitmap');
 const { str } = makeDesk;
 
 const ID = PKG.gestor || {}, NAME = PKG.productName, DEV = !app.isPackaged, SCHEME = 'gestor-loja', PART = 'persist:painel', BAR = 46, MAC = process.platform === 'darwin';
@@ -37,7 +40,7 @@ const dataDir = app.getPath('userData'), CONFIG = path.join(dataDir, 'config.jso
 const lock = (v) => (v && safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(v).toString('base64') : v);
 const unlock = (v) => { try { return String(v || '').startsWith('enc:') ? safeStorage.decryptString(Buffer.from(v.slice(4), 'base64')) : v || ''; } catch (e) { return ''; } };
 const NEW = { v: 3, site: '', key: '', store: '', logo: '', color: '', panel: '', roles: [], paper: 80, name: os.hostname().replace(/\.local$/, '').slice(0, 40), station: '', printers: [], autostart: true, notify: true, sound: true };
-let config = { ...NEW }, win = null, panel = null, tray = null, off = null, engine = null, desk = null, quitting = false, mode = 'panel', view = 'home', link = null, last = null;
+let config = { ...NEW }, win = null, panel = null, tray = null, off = null, hub = null, engine = null, desk = null, quitting = false, mode = 'panel', view = 'home', link = null, last = null;
 let update = { state: 'none', version: '' }, alerts = { on: null, n: 0, last: -1 }, copy = { run: null, err: '', at: 0 }, vault = null, appIcon = null, booted = false, drawT = null;
 
 const save = () => { fs.mkdirSync(dataDir, { recursive: true }); writeSafe(CONFIG, config); };
@@ -92,15 +95,39 @@ function openStore() {
   off = Offline.create({
     vault, base: () => config.site, fetch: web, brand: () => ({ store: config.store, color: config.color, logo: config.logo }),
     handle(fn) { for (const k of ['http', 'https']) { try { if (fn) ses().protocol.handle(k, fn); else ses().protocol.unhandle(k); } catch (e) { /* já estava assim */ } } },
-    on: happened,
+    on: happened, mesa: (u, m, b, who) => (hub ? hub.panel(u, m, b, who) : null), settle: () => (hub ? hub.settle() : null),
   });
+  openHub();
   const old = path.join(dataDir, 'offline'); // versão 2
   if (fs.existsSync(old)) { legacy.importQueue(old, off.add); legacy.clear(old); }
   if (!config.icon) brand(); else setIcon(config.icon);
 }
+/* ------------------------------------------------------------------ restaurante sem internet */
+let awake = null, qr = { url: '', d: '', n: 0 };
+function openHub() {
+  hub = Hub.create({
+    vault, base: () => config.site, fetch: (u, o) => fetch(u, { ...o, headers: { ...o.headers, 'User-Agent': `GestorLoja/${app.getVersion()} FCGestao` } }), // sem o login do painel: só o aparelho de cada um
+    roles: () => (engine && !engine.stopped ? [...new Set(config.printers.flatMap((p) => p.roles))] : []),
+    print: (doc, role) => !!(engine && !engine.stopped && engine.printerFor({ role }) && engine.local(doc, { role })), port: +process.env.GESTOR_PORTA || undefined, addr: process.env.GESTOR_REDE ? () => process.env.GESTOR_REDE : undefined,
+    on(ev, d) {
+      if (ev === 'net' && !d && off) off.check();
+      if (ev === 'late') say('Precisa de você', `${d} ${d === 1 ? 'toque do salão não entrou' : 'toques do salão não entraram'} na loja. Abra para resolver.`, () => show('mesas'));
+      redraw();
+    },
+  });
+  hub.start();
+}
+function qrOf(url) {
+  if (url && qr.url !== url) { const q = qrMake(url), n = q.getModuleCount(); let d = ''; for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`; qr = { url, d, n }; }
+  return url ? { d: qr.d, n: qr.n } : null;
+}
+/** Computador dormindo deixa o salão sem resposta. */
+function stayAwake(on) { if (on && awake === null) awake = powerSaveBlocker.start('prevent-app-suspension'); if (!on && awake !== null) { powerSaveBlocker.stop(awake); awake = null; } }
+
 async function happened(ev, d) {
   redraw();
   if (ev === 'net') {
+    if (!d && hub) hub.lost();
     layout();
     if (!d) { tell('Sem internet', 'Pode continuar. O que você salvar fica neste computador e vai para a loja quando a conexão voltar.'); } else quiet();
   }
@@ -281,7 +308,12 @@ function menu() {
     { label: 'Ajustes do aplicativo', accelerator: 'CmdOrCtrl+,', click: () => show('options') }, { label: 'Fechar de vez', click: quit },
   ]).popup({ window: win });
 }
-const quit = () => { quitting = true; app.quit(); };
+const quit = () => {
+  const n = hub ? hub.info().near : 0;
+  if (n && dialog.showMessageBoxSync({ type: 'question', buttons: ['Fechar mesmo assim', 'Deixar aberto'], defaultId: 1, cancelId: 1, message: `${n} ${n === 1 ? 'aparelho do salão usa' : 'aparelhos do salão usam'} este computador`, detail: 'Tablets, cozinha e celulares do garçom ligados por ele param até o aplicativo abrir de novo.' }) === 1) return;
+  quitting = true;
+  app.quit();
+};
 function drawTray(force) {
   if (!tray) return;
   const q = off ? off.pending() : 0, stuck = off ? off.stuck() : 0, line = !config.site ? 'Falta ligar à loja' : off && !off.isOnline() ? 'Sem internet, usando o que está guardado' : alerts.on === false ? 'Entre no painel para receber os avisos' : alerts.n ? `${alerts.n} ${alerts.n === 1 ? 'pendência' : 'pendências'} na loja` : 'Tudo em dia';
@@ -378,10 +410,13 @@ async function linkPrinting() {
 /* ------------------------------------------------------------------ o que a tela vê */
 const ROLES = [{ id: 'caixa', name: 'Caixa' }, { id: 'a4', name: 'Folha A4' }];
 function state() {
+  const h = hub ? hub.info() : { on: false, near: 0 };
+  stayAwake(h.on && h.up);
   const c = copyCfg(), snap = engine ? engine.snapshot() : { printers: [], jobs: [], net: {}, waiting: 0, today: 0, paused: false };
   return {
     ...snap, ready: !!config.site, app: NAME, mode, view, booted, site: config.site, store: config.store || NAME, logo: config.logo, color: barColor(), ink: ink(barColor()), linked: !!config.key, link, roles: config.roles.length ? config.roles : ROLES, profiles: makeDesk.profiles(), paper: config.paper, name: config.name, version: app.getVersion(), update, os: process.platform, full: !!(win && !win.isDestroyed() && win.isFullScreen()),
     online: !off || off.isOnline(), busy: !!off && off.busy(), login: alerts.on === false || (!!off && off.needLogin()), user: off && off.who() ? off.who().name : '', can: !!(off && off.who() && off.who().copy), alerts: alerts.n, queue: off ? off.list() : [], data: off ? off.info() : { counts: {}, at: 0, pages: 0 },
+    hub: { ...h, qr: qrOf(h.url), can: off && off.who() ? off.who().mesa || 0 : 0 },
     options: { autostart: config.autostart, notify: config.notify, sound: config.sound },
     copy: c ? { on: true, dir: c.dir, last: c.last || null, err: copy.err, run: copy.run, list: Backup.list(c.dir).map(({ day, size }) => ({ day, size })), here: fs.existsSync(c.dir) } : { on: false },
   };
@@ -405,7 +440,7 @@ const api = {
     redraw();
     return { ok: true };
   },
-  show: ({ v }) => { if (['panel', 'home', 'queue', 'copy', 'printers', 'options'].includes(v)) show(v); return { ok: true }; },
+  show: ({ v }) => { if (['panel', 'home', 'queue', 'copy', 'printers', 'options', 'mesas'].includes(v)) show(v); return { ok: true }; },
   open: ({ url }) => { openPanel(/^\/|^https?:/.test(url || '') && (url.startsWith('/') || mine(url)) ? url : undefined); return { ok: true }; },
   look: ({ k }) => { if (off.isOnline()) { const p = { produtos: 'crud.php?e=products', clientes: 'crm.php', pedidos: 'orders.php', agenda: 'agenda.php', contas: 'financeiro.php' }[k]; openPanel('admin/' + (p || '')); } else openPanel(new URL('/__gestor/' + str(k, 20), config.site).href); return { ok: true }; },
   nav: ({ to }) => { ({ back: acts.back, reload: acts.reload, menu })[to]?.(); return { ok: true }; },
@@ -424,6 +459,19 @@ const api = {
     runCopy(true);
     return { ok: true };
   },
+  /** Liga este computador como ponte do salão: a loja dá a chave a quem cuida de Mesas e cardápio. */
+  async hubOn() {
+    if (!off.isOnline()) return { error: 'Para ligar, este computador precisa de internet. Depois ele funciona sem ela.' };
+    const s = await off.session().catch(() => null);
+    if (!s) return { error: 'Entre no painel da loja primeiro.' };
+    if (s.mesa !== 2) return { error: s.mesa ? 'Seu usuário não muda Mesas e cardápio. Peça para o dono da loja entrar neste computador.' : 'O pedido na mesa ainda não está ligado nesta loja.' };
+    const r = await web(config.site + '/admin/mesas.php', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _csrf: s.csrf, op: 'ponte', nome: config.name }).toString(), signal: AbortSignal.timeout(15000) }), d = await r.json().catch(() => ({}));
+    if (!d.ok) return { error: d.error || 'A loja não respondeu. Tente de novo em instantes.' };
+    await hub.link(d);
+    return { ok: true };
+  },
+  async hubOff() { return (await hub.unlink()) ? { ok: true } : { error: 'Ainda há toques do salão para enviar. Espere a loja receber.' }; },
+  hubDrop: ({ ref }) => { hub.drop(str(ref, 60)); return { ok: true }; }, hubRetry: ({ ref }) => { hub.retry(str(ref, 60)); return { ok: true }; }, hubMoved: () => { hub.sawMove(); return { ok: true }; },
   copyNow: () => runCopy(true),
   copyShow: () => { const c = copyCfg(); if (c) shell.openPath(c.dir); return { ok: true }; },
   copyOff: () => { vault.del('copia'); copy = { run: null, err: '', at: 0 }; redraw(); return { ok: true }; },
@@ -442,10 +490,11 @@ const api = {
   option({ k, v }) { if (!['autostart', 'notify', 'sound'].includes(k)) return { error: 'Ajuste desconhecido.' }; config[k] = !!v; save(); if (k === 'autostart') autostart(); redraw(); return { ok: true }; },
   rename({ name }) { config.name = str(name, 40) || config.name; save(); engine.setup({ site: config.site, key: unlock(config.key), printers: config.printers, name: config.name }); redraw(); return { ok: true }; },
   /** Trocar de loja: o que falta enviar precisa sair antes. O guardado da loja antiga fica trancado no lugar dele. */
-  leave() {
+  async leave() {
     if (off && off.pending()) return { error: 'Ainda há alterações para enviar. Resolva essa lista antes de trocar de loja.' };
+    if (hub && hub.isOn() && !(await hub.unlink())) return { error: 'Ainda há toques do salão para enviar. Espere a loja receber antes de trocar.' };
     engine.stop(); if (off) { off.close(); ses().protocol.isProtocolHandled('https') && ses().protocol.unhandle('https'); }
-    off = null; vault = null; alerts = { on: null, n: 0, last: -1 };
+    off = null; hub = null; vault = null; alerts = { on: null, n: 0, last: -1 };
     Object.assign(config, { site: '', key: '', store: '', logo: '', icon: '', brandKey: '', panel: '', roles: [], printers: [] }); appIcon = null;
     save();
     if (panel) { win.contentView.removeChildView(panel); panel.webContents.close(); panel = null; }
@@ -455,7 +504,7 @@ const api = {
   },
   forgetLink() { link = null; return { ok: true }; },
   dev: ({ k }) => { const l = { whatsapp: 'https://wa.me/5547997804703?text=' + encodeURIComponent(`Olá, Jean! Preciso de ajuda com o aplicativo ${NAME}.`), instagram: 'https://www.instagram.com/jean.almeida.czo/', linkedin: 'https://www.linkedin.com/in/jeanc-almeida', github: 'https://github.com/JEAN-ALMEIDA-CZO', portfolio: 'https://portifolio.athos.app.br' }[k]; if (l) openOut(l); return { ok: !!l }; },
-  restart() { if (update.state === 'ready') { quitting = true; engine.stop(); if (off) off.close(); require('electron-updater').autoUpdater.quitAndInstall(true, true); } return { ok: true }; },
+  async restart() { if (update.state === 'ready') { if (hub) await hub.stop(true).catch(() => {}); bye = true; quitting = true; engine.stop(); if (off) off.close(); require('electron-updater').autoUpdater.quitAndInstall(true, true); } return { ok: true }; },
 };
 for (const k of ['scan', 'probe', 'edit', 'adjust', 'remove', 'test', 'sheet', 'openDrawer', 'again', 'cancel', 'preview']) api[k] = (a) => desk[k](a);
 for (const [k, fn] of Object.entries(api)) ipcMain.handle('ai:' + k, async (e, a) => {
@@ -475,7 +524,7 @@ function updates() {
   const look = () => autoUpdater.checkForUpdates().catch(() => {});
   setTimeout(look, 15000);
   setInterval(look, 4 * 3600e3);
-  setInterval(() => { const h = new Date().getHours(); if (update.state === 'ready' && h >= 2 && h < 6 && !engine.spool.waiting().length && !copy.run && !(off && off.busy()) && !(win && win.isVisible())) api.restart(); }, 6e5);
+  setInterval(() => { const h = new Date().getHours(); if (update.state === 'ready' && h >= 2 && h < 6 && !engine.spool.waiting().length && !copy.run && !(off && off.busy()) && !(hub && hub.info().near) && !(win && win.isVisible())) api.restart(); }, 6e5);
 }
 /** gestor-loja://entrar?loja=…  só preenche o endereço: quem confirma é a pessoa. */
 function openLink(url) { try { const u = new URL(url), s = cleanSite(u.searchParams.get('loja')); if (u.protocol === SCHEME + ':' && s && !config.site) { link = { site: s }; redraw(); } } catch (e) { /* não é nosso */ } openWindow(); }
@@ -497,7 +546,13 @@ app.on('open-file', (e, f) => { e.preventDefault(); app.whenReady().then(() => i
 app.on('second-instance', (_e, argv) => { const l = linkIn(argv), f = fileIn(argv); if (l) openLink(l); else { show('panel'); if (f) importFile(f); } });
 app.on('activate', () => show('panel'));
 app.on('window-all-closed', () => { if (!config.site) app.quit(); });
-app.on('before-quit', () => { quitting = true; if (engine) engine.stop(); if (off) off.close(); });
+let bye = false;
+app.on('before-quit', (e) => {
+  if (hub && !bye) { e.preventDefault(); bye = true; quitting = true; hub.stop(true).catch(() => {}).finally(() => app.quit()); return; } // avisa a loja que fechou de propósito
+  quitting = true;
+  if (engine) engine.stop();
+  if (off) off.close();
+});
 app.whenReady().then(() => {
   const old = read(CONFIG, null);
   config = Object.assign(config, legacy.upgrade(old, { uuid: () => crypto.randomUUID(), host: NEW.name, lock }) || {});

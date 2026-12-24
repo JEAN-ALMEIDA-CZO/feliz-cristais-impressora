@@ -35,13 +35,14 @@
   <button class="bar__more" data-to="menu" aria-label="Mais opções" title="Mais opções"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
 </header>
 
-<nav class="sub" aria-label="Partes do aplicativo"><button class="sub__back" data-show="panel"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Painel</button><div class="tabs"><button data-go="home">Início</button><button data-go="queue">Para enviar<i data-n hidden></i></button><button data-go="copy">Cópia</button><button data-go="printers">Impressora</button><button data-go="options">Ajustes</button></div></nav>
+<nav class="sub" aria-label="Partes do aplicativo"><button class="sub__back" data-show="panel"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Painel</button><div class="tabs"><button data-go="home">Início</button><button data-go="queue">Para enviar<i data-n hidden></i></button><button data-go="mesas" data-tabm hidden>Restaurante<i data-nm hidden></i></button><button data-go="copy">Cópia</button><button data-go="printers">Impressora</button><button data-go="options">Ajustes</button></div></nav>
 
 <main>
   <section class="view load" data-v="load"><div class="load__logo" data-loadlogo></div><p>Abrindo o painel</p><span class="load__line"></span></section>
   <section class="view enter" data-v="enter"><div class="scene" data-scene="enter"></div><div class="setup__box" data-enter></div></section>
   <section class="view ghome" data-v="home"><div class="stage" data-hstage><div class="stage__art"><div class="scene" data-scene="home"></div></div><div class="stage__say" data-hsay aria-live="polite"></div></div><div class="gside" data-gside></div></section>
   <section class="view queue" data-v="queue"><div class="head"><div><h1>Para enviar</h1><p>O que foi salvo sem internet e ainda não chegou à loja.</p></div><button class="btn alt" data-do="syncNow" data-syncbtn>Enviar agora</button></div><div class="qlist" data-qlist></div></section>
+  <section class="view mesas" data-v="mesas"><div data-mesas></div></section>
   <section class="view copy" data-v="copy"><div data-copy></div></section>
   <section class="view gprint" data-v="printers"><div class="head"><div><h1>Impressora</h1><p>Pedidos, notas e comandas saem aqui sozinhos.</p></div><button class="btn" data-do="new" data-addp>Adicionar impressora</button></div><div class="gprint__g"><div class="plist" data-plist></div><div class="side" data-pside><div class="side__h"><h2>Cupons</h2><button class="link" data-do="flip" data-flip></button></div><div class="jobs" data-jobs></div></div></div></section>
   <section class="view options" data-v="options"><div class="head"><div><h1>Ajustes</h1></div></div><div class="opts" data-opts></div></section>

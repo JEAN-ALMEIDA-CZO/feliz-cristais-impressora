@@ -21,7 +21,8 @@ const NETERR = [-7, -21, -100, -101, -102, -105, -106, -109, -118, -130, -137];
 const day = 864e5;
 
 /**
- * ctx: vault, base() endereço da loja, fetch(url, init), handle(fn|null) liga ou desliga as respostas locais, brand(), on(evento, dado), clock()
+ * ctx: vault, base() endereço da loja, fetch(url, init), handle(fn|null) liga ou desliga as respostas locais, brand(), on(evento, dado), clock(),
+ * mesa(url, método, corpo, quem) salão e cozinha sem internet (hub.js) e settle() espera a loja receber os toques do salão antes de voltar
  */
 function create(ctx) {
   const V = ctx.vault, now = () => (ctx.clock ? ctx.clock() : Date.now());
@@ -100,7 +101,7 @@ function create(ctx) {
     try { s = await r.json(); } catch (e) { /* loja ainda sem esta parte, ou em manutenção */ }
     if (!s || !s.ok) return null;
     needLogin = false;
-    who = { id: s.user.id, name: s.user.name, csrf: s.csrf, copy: !!s.copy };
+    who = { id: s.user.id, name: s.user.name, csrf: s.csrf, copy: !!s.copy, mesa: +s.mesa || 0 };
     if (!tokens.includes(s.csrf)) { tokens = [...tokens, s.csrf].slice(-20); V.write('chaves', JSON.stringify(tokens)); }
     V.write('quem', JSON.stringify(who));
     ctx.on('who', s);
@@ -116,6 +117,12 @@ function create(ctx) {
     if (!mine(url)) { try { return await ctx.fetch(req); } catch (e) { return Response.error(); } }
     if (u.pathname.startsWith('/__gestor')) return html(consulta.page(u, { data, brand: ctx.brand(), queue: list(), now: now(), base: ctx.base() }));
     if (/\/sw\.js$/.test(u.pathname)) return new Response('', { status: 404 });
+    if (ctx.mesa && /\/mesa_api(\.php)?$/.test(u.pathname)) {
+      let b = null;
+      if (req.method === 'POST') { try { b = await req.json(); } catch (e) { b = {}; } }
+      const r = ctx.mesa(u, req.method, b, who);
+      if (r) return new Response(r.body, { status: r.status, headers: { 'content-type': r.type } });
+    }
     if (req.method === 'GET' || req.method === 'HEAD') {
       const c = cached(url) || (panel(url) && !u.search ? cached(url.replace(/\/$/, '')) || cached(url + '/') : null);
       if (c) return new Response(req.method === 'HEAD' ? null : c.body, { status: 200, headers: { 'content-type': c.type, 'x-gestor-copia': String(c.at) } });
@@ -162,7 +169,7 @@ function create(ctx) {
   }
   async function check() {
     if (!ctx.base()) return;
-    try { const r = await ctx.fetch(ctx.base() + '/admin/gestor.php?op=marca', { cache: 'no-store', signal: AbortSignal.timeout(6000) }); setOnline(r.status < 500); } catch (e) { setOnline(false); }
+    try { const r = await ctx.fetch(ctx.base() + '/admin/gestor.php?op=marca', { cache: 'no-store', signal: AbortSignal.timeout(6000) }), up = r.status < 500; if (up && !online && ctx.settle) await ctx.settle(); setOnline(up); } catch (e) { setOnline(false); }
   }
   const failed = (code) => { if (NETERR.includes(code)) setOnline(false); };
 
