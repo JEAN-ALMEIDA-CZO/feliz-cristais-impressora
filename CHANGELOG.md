@@ -4,6 +4,7 @@
 - Ícones novos nas telas do Acendia Impressão e do Gestor da loja, os mesmos do painel: chama na Acendia, símbolo do ramo na loja.
 - Ligar à loja: a cena mostra o endereço no letreiro e o código na tela enquanto você digita, e a tomada encaixa quando a loja aceita.
 - Impressora desenhada com fio e tomada de verdade; ondas enquanto procura na rede.
+- Restaurante sem internet: várias comandas na mesma mesa, passar itens de uma conta para outra, juntar contas e o serviço de cada uma.
 
 ## 3.0.0
 - O painel funciona sem internet: cadastros guardados no computador, fila numerada que não grava duas vezes e escolha de valor quando duas pessoas mudam a mesma coisa.

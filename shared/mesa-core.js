@@ -17,14 +17,14 @@
   const byKey = (list, k) => { const o = {}; for (const x of list) (o[x[k]] = o[x[k]] || []).push(x); return o; };
   const round2 = v => Math.round((v + Number.EPSILON) * 100) / 100;
 
-  /** Prazo de cada item: { start: hora de começar, due: hora de estar pronto }. Os pratos do mesmo pedido terminam juntos. */
+  /** Prazo de cada item: { start: hora de começar, due: hora de estar pronto }. Os pratos do mesmo pedido terminam juntos, também quando cada pessoa da mesa tem a sua comanda. */
   function plan(items) {
     const top = {};
-    for (const i of items) if (i.t === 'junto' && i.s !== 'cancelado') top[i.k + i.r] = Math.max(top[i.k + i.r] || 0, i.m);
+    for (const i of items) if (i.t === 'junto' && i.s !== 'cancelado') top[i.r] = Math.max(top[i.r] || 0, i.m);
     const out = {};
     for (const i of items) {
       const f = i.f || i.c;
-      const due = f + (i.t === 'junto' ? top[i.k + i.r] || i.m : i.m) * 60;
+      const due = f + (i.t === 'junto' ? top[i.r] || i.m : i.m) * 60;
       out[i.u] = { due, start: Math.max(f, due - i.m * 60) };
     }
     return out;
@@ -142,8 +142,20 @@
     return { sum, tax, total, parts };
   }
 
-  /** Duas contas viram uma: tudo o que era de a passa para b. */
+  /** Como a comanda aparece: "Mesa 4", "Ana" ou "Mesa 4 · Ana". */
+  const label = (place, person) => [place, place && /^\d+$/.test(person) ? 'comanda ' + person : person].filter(Boolean).join(' · ');
+  const lower = v => String(v || '').toLowerCase();
+  /** Comandas abertas em uma mesa, da primeira para a última. */
+  const tabsAt = (s, c) => c ? s.tabs.filter(t => t.tb === c && !t.end) : [];
+  /** Próximo número livre na mesa: a conta sem nome conta como a primeira. */
+  function next(s, c) { const have = tabsAt(s, c).map(t => lower(t.ps)); let n = have.includes('') ? 2 : 1; while (have.includes(String(n))) n++; return String(n); }
+  /** Quanto a comanda dá com o serviço. */
+  const feeOf = (s, t) => t.fee != null ? t.fee : (s.cfg && s.cfg.fee) || 0;
+  const due = (s, t) => round2((t.tt || 0) * (1 + feeOf(s, t) / 100));
+
+  /** Duas contas viram uma: tudo o que era de a passa para b. O nome de cada um fica nos itens, para dividir por pessoa. */
   function merge(s, a, b) {
+    for (const i of s.items) if (!i.w && (i.k === a.k && a.ps || i.k === b.k && b.ps)) i.w = i.k === a.k ? a.ps : b.ps;
     for (const i of s.items) if (i.k === a.k) i.k = b.k;
     for (const c of s.calls) if (c.k === a.k) c.k = b.k;
     b.tt = round2((b.tt || 0) + (a.tt || 0)); b.pp = (b.pp || 0) + (a.pp || 0); delete b.sp;
@@ -151,8 +163,23 @@
     s.tabs = s.tabs.filter(t => t !== a);
   }
 
-  /** A conta acabou: as mesas que estavam juntas se separam. */
-  function free(s, tab) { for (const t of s.tables || []) if (tab.tb && t.j === tab.tb) t.j = ''; }
+  /** A conta acabou. Era a última da mesa: os chamados terminam e as mesas que estavam juntas se separam. */
+  function free(s, tab) {
+    const last = tab.tb && tabsAt(s, tab.tb).every(t => t === tab);
+    s.calls = s.calls.filter(c => c.k !== tab.k && !(last && c.c === tab.tb));
+    if (last) for (const t of s.tables || []) if (t.j === tab.tb) t.j = '';
+  }
+  /** Leva comandas de uma mesa para outra. Uma conta sem nome de cada lado: viram uma. Senão cada uma continua, e nome repetido ganha número. */
+  function carry(s, list, to) {
+    const there = tabsAt(s, to.c);
+    if (list.length === 1 && there.length === 1 && !list[0].ps && !there[0].ps) { merge(s, list[0], there[0]); return; }
+    for (const t of list) {
+      const have = tabsAt(s, to.c).map(x => lower(x.ps));
+      if (have.length && (!t.ps || have.includes(lower(t.ps)))) t.ps = next(s, to.c);
+      t.tb = to.c; t.n = label(to.n, t.ps);
+      for (const c of s.calls) if (c.k === t.k) c.c = to.c;
+    }
+  }
 
   /** Muda o estado da tela na hora do toque, antes de o servidor responder. Também é o que o Gestor usa sem internet. */
   function apply(s, ev, now) {
@@ -179,34 +206,55 @@
       case 'pessoas': if (tab) tab.pp = ev.people; break;
       case 'dividir': if (tab) { tab.sp = { how: ev.how, n: ev.n, ...(ev.of ? { of: ev.of } : {}) }; if (ev.fee != null) tab.fee = ev.fee; } break;
       case 'chamar': if (!s.calls.some(c => c.c === ev.m && c.y === ev.why)) s.calls.push({ u: ev.u, c: ev.m, k: ev.k || '', y: ev.why, x: ev.x || '', at }); break;
-      case 'soltar': if (tab) { free(s, tab); s.tabs = s.tabs.filter(t => t !== tab); s.items = s.items.filter(i => i.k !== ev.k); s.calls = s.calls.filter(c => c.k !== ev.k); } break;
+      case 'soltar': if (tab) { free(s, tab); s.tabs = s.tabs.filter(t => t !== tab); s.items = s.items.filter(i => i.k !== ev.k); } break;
       case 'fechar': if (tab) { // a mesa fica livre já; o que a cozinha ainda deve continua na tela dela
         free(s, tab);
         for (const i of s.items) if (i.k === ev.k && i.s === 'espera') { i.s = 'fila'; i.t = 'agora'; i.f = at; } // já está pago: sai
         s.items = s.items.filter(i => i.k !== ev.k || ['fila', 'fazendo', 'pronto'].includes(i.s));
         if (s.items.some(i => i.k === ev.k)) { tab.end = 1; delete tab.tb; } else s.tabs = s.tabs.filter(t => t !== tab);
-        s.calls = s.calls.filter(c => c.k !== ev.k);
       } break;
-      case 'abrir': if (ev.u && s.tabs && !s.tabs.some(t => ev.m && t.tb === ev.m)) {
-        const tb = s.tables.find(t => t.c === ev.m);
-        s.tabs.push({ k: ev.u, g: 'mesa', n: tb ? tb.n : ev.n || '', tb: ev.m || '', pp: ev.people || 0, o: at, tt: 0, lg: '' });
+      case 'abrir': if (ev.u && s.tabs && !s.tabs.some(t => t.k === ev.u) && (ev.add || !tabsAt(s, ev.m).length)) {
+        const tb = s.tables.find(t => t.c === ev.m), ps = ev.n || (ev.add && tb ? next(s, ev.m) : '');
+        s.tabs.push({ k: ev.u, g: 'mesa', n: label(tb ? tb.n : '', ps), ps, tb: ev.m || '', pp: ev.people || 0, o: at, tt: 0, lg: '', wt: ev.wt || 0 });
         s.calls = s.calls.filter(c => !(c.c === ev.m && c.y === 'mesa'));
       } break;
       case 'juntar': {
-        const a = s.tabs.find(t => t.tb === ev.m && !t.end), b = s.tabs.find(t => t.tb === ev.to && !t.end), to = s.tables.find(t => t.c === ev.to);
-        if (a && b) merge(s, a, b); else if (a && to) { a.tb = ev.to; a.n = to.n; }
+        const to = s.tables.find(t => t.c === ev.to);
+        if (to && ev.m !== ev.to) carry(s, tabsAt(s, ev.m), to);
         for (const t of s.tables) if (t.c === ev.m || t.j === ev.m) t.j = ev.to;
         for (const c of s.calls) if (c.c === ev.m) c.c = ev.to;
         break;
       }
       case 'separar': for (const t of s.tables) if (t.c === ev.m) t.j = ''; break;
       case 'mudar': if (tab) {
-        const tb = s.tables.find(t => t.c === ev.to), was = tab.tb, b = s.tabs.find(t => t.tb === ev.to && !t.end);
+        const tb = s.tables.find(t => t.c === ev.to), was = tab.tb;
         if (!tb || was === ev.to) break;
-        if (b) merge(s, tab, b); else { tab.tb = ev.to; tab.n = tb.n; }
-        for (const t of s.tables) if (was && t.j === was) t.j = '';
-        for (const c of s.calls) if (was && c.c === was) c.c = ev.to;
+        carry(s, was && ev.all ? tabsAt(s, was) : [tab], tb);
+        if (!was || tabsAt(s, was).length) break;
+        for (const t of s.tables) if (t.j === was) t.j = '';
+        for (const c of s.calls) if (c.c === was) c.c = ev.to;
       } break;
+      case 'renomear': if (tab) { const tb = s.tables.find(t => t.c === tab.tb); if (!tabsAt(s, tab.tb).some(t => t !== tab && lower(t.ps) === lower(ev.n))) { tab.ps = ev.n || ''; tab.n = label(tb ? tb.n : '', tab.ps) || tab.n; } if (ev.people != null) tab.pp = ev.people; } break;
+      case 'garcom': if (tab) tab.wt = ev.w || 0; break;
+      case 'servico': if (tab) tab.fee = ev.fee; break;
+      case 'unir': if (tab) for (const k of ev.de || []) { const a = s.tabs.find(t => t.k === k && t !== tab); if (a) merge(s, a, tab); } if (tab && tab.tb && tab.ps && tabsAt(s, tab.tb).length === 1) { const tb = s.tables.find(t => t.c === tab.tb); tab.ps = ''; tab.n = tb ? tb.n : tab.n; } break;
+      case 'passar': {
+        const to = s.tabs.find(t => t.k === ev.to), of = ev.of || {};
+        if (!tab || !to || to === tab) break;
+        const left = {}, move = (l, q) => { const v = round2(l.p * q); tab.tt = round2((tab.tt || 0) - v); to.tt = round2((to.tt || 0) + v); };
+        for (const e in of) left[e] = of[e] > 0 ? of[e] : 1e9;
+        for (const i of s.items.filter(x => x.k === ev.k && x.e && left[x.e] > 0)) {
+          const q = Math.min(i.q, left[i.e]); left[i.e] -= q; move(i, q);
+          if (q === i.q) i.k = to.k; else { i.q -= q; s.items.push({ ...i, u: ev.ref ? ev.ref.slice(0, 32) + '-' + i.u.slice(0, 8) : uid(), k: to.k, q, e: '' }); }
+        }
+        for (const l of (tab.x || []).filter(x => left[x.e] > 0)) {
+          const q = Math.min(l.q, left[l.e]); left[l.e] -= q; move(l, q);
+          l.q -= q; (to.x = to.x || []).push({ ...l, q });
+        }
+        if (tab.x) tab.x = tab.x.filter(l => l.q > 0);
+        delete tab.sp; delete to.sp;
+        break;
+      }
       case 'pedir': if (tab || ev.k) for (const l of ev.items || []) {
         const m = l._ || {}; // o que a tela já sabe do item: nome, preço, praça e tempo
         s.items.push({ u: l.u, k: ev.k, r: ev.round, i: l.i, n: m.n || '', q: l.q || 1, p: m.p || 0, s: (l.t || m.t) === 'depois' ? 'espera' : 'fila', st: m.st || '', t: l.t || m.t || 'junto', m: m.m || 10, c: at, f: (l.t || m.t) === 'depois' ? 0 : at, b: 0, y: 0, d: 0,
@@ -257,5 +305,5 @@
   const money = v => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-  return { uid, plan, untouched, level, queue, tickets, sums, same, hands, expo, split, apply, Queue, ago, clock, money, esc, round2 };
+  return { uid, plan, untouched, level, queue, tickets, sums, same, hands, expo, split, label, tabsAt, next, feeOf, due, apply, Queue, ago, clock, money, esc, round2 };
 });

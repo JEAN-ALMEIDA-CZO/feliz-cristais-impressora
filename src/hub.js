@@ -21,10 +21,10 @@ const DOWN = [502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530];
 const CAN = {
   abrir: ['equipe', 'tablet'], pedir: ['equipe', 'tablet'], aceitar: ['equipe'], recusar: ['equipe'], liberar: ['equipe', 'tablet', 'tela'], vi: ['equipe', 'tela'], iniciar: ['equipe', 'tela'], pronto: ['equipe', 'tela'], entregar: ['equipe', 'tela'],
   desfazer: ['equipe', 'tela'], cancelar: ['equipe', 'tablet'], chamar: ['tablet'], atender: ['equipe'], desistir: ['tablet'], acabou: ['equipe', 'tela'], pessoas: ['equipe', 'tablet'], dividir: ['equipe', 'tablet'], mudar: ['equipe'], juntar: ['equipe'], separar: ['equipe'],
-  fechar: ['equipe'], soltar: ['equipe'],
+  fechar: ['equipe'], soltar: ['equipe'], renomear: ['equipe'], passar: ['equipe'], unir: ['equipe'], garcom: ['equipe'], servico: ['equipe'],
 };
 /** Se a loja não aceitar um destes, a pessoa precisa saber. Os outros são passos que o andamento da mesa já resolveu. */
-const TELL = ['abrir', 'pedir', 'aceitar', 'cancelar', 'mudar', 'juntar', 'fechar', 'soltar'];
+const TELL = ['abrir', 'pedir', 'aceitar', 'cancelar', 'mudar', 'juntar', 'fechar', 'soltar', 'passar', 'unir'];
 const API = /(^|\/)mesa_api(\.php)?$/, PAGE = /(^|\/)(mesa|(dashboard|admin)\/(cozinha|salao))(\.php)?$/, FONT = /(^|\/)fontes(\.php)?\?f=[a-f0-9]+(&v=\d+)?$/, FILE = /\.(css|js|woff2?|webp|png|jpe?g|svg|gif|ico|avif)$/i;
 const money = (v) => C.money(v).replace(/\u00a0/g, ' ');
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -86,9 +86,14 @@ function create(ctx) {
   function useMenu() { by = {}; for (const i of (menu && menu.menu.items) || []) by[i.i] = i; }
   useMenu();
   /** O salão de agora: a cópia da loja com os toques que ela ainda não confirmou. */
+  /** Faz o toque valer no salão guardado. Item lançado sem internet ganha aqui a mesma linha da conta que terá na loja. */
+  function act(s, ev, at) {
+    if (ev.t === 'passar') for (const i of s.items) if (!i.e) i.e = lineKey(i.u);
+    C.apply(s, JSON.parse(JSON.stringify({ ...ev, at })), at);
+  }
   function derive() {
     live = base ? JSON.parse(JSON.stringify(base)) : null;
-    if (live) for (const q of queue) if (q.st !== 'refused') C.apply(live, JSON.parse(JSON.stringify({ ...q.ev, at: q.at })), q.at);
+    if (live) for (const q of queue) if (q.st !== 'refused') act(live, { ...q.ev, ref: q.ref }, q.at);
     rev++;
   }
   function put(key, body, type) { const k = 'f-' + sha(key).slice(0, 40); V.write(k, body); index[key] = { k, type, at: clock(), n: body.length }; saveIndex(); }
@@ -224,6 +229,9 @@ function create(ctx) {
   /* ---------------------------------------------------------------- toques sem internet */
   const tableMain = (c) => { const t = live.tables.find((x) => x.c === c); return t ? (t.j && live.tables.some((x) => x.c === t.j) ? t.j : t.c) : ''; };
   const tabAt = (c) => live.tabs.find((t) => t.tb === c && !t.end);
+  /** A comanda que o tablet escolheu, quando a mesa tem várias. */
+  const tabPick = (c, k) => { const l = C.tabsAt(live, c); return l.length < 2 ? l[0] : l.find((t) => t.k === k); };
+  const low = (v) => String(v || '').toLowerCase();
   const counted = (i) => !['cancelado', 'confirmar'].includes(i.s);
   /** As linhas da conta, como a loja monta. */
   function bill(tab) {
@@ -253,17 +261,23 @@ function create(ctx) {
   /** Confere o toque e devolve [o que guardar, o que responder]. As mesmas recusas que a loja faria. */
   function check(a, e) {
     const t = e.t, items = (st) => { const u = (Array.isArray(e.u) ? e.u : []).filter(uidOk).slice(0, 80); if (!u.length) throw new No('Escolha o item.'); return live.items.filter((i) => u.includes(i.u) && st.includes(i.s) && (a.kind !== 'tablet' || (a.tab && i.k === a.tab.k))).map((i) => i.u); };
-    if (a.kind === 'tablet') { a.m = tableMain(a.c); if (!a.m) throw new No('Esta mesa saiu do cadastro.'); a.tab = tabAt(a.m); }
+    if (a.kind === 'tablet') { a.m = tableMain(a.c); if (!a.m) throw new No('Esta mesa saiu do cadastro.'); a.tab = tabPick(a.m, e.k); }
     const table = (k) => { const c = a.kind === 'tablet' ? a.m : tableMain(text(e[k], 20)); if (!c) throw new No('Esta mesa saiu do cadastro.'); return c; };
-    const tab = () => { const x = a.kind === 'tablet' ? a.tab : live.tabs.find((q) => q.k === e.k && q.g === 'mesa' && !q.end); if (!x) throw new No(a.kind === 'tablet' ? 'A mesa ainda não está aberta. Chame o garçom.' : 'Esta conta já foi fechada.'); return x; };
+    const tab = () => { const x = a.kind === 'tablet' ? a.tab : live.tabs.find((q) => q.k === e.k && q.g === 'mesa' && !q.end); if (!x) throw new No(a.kind === 'tablet' ? tabAt(a.m) ? 'Escolha primeiro qual é a sua comanda.' : 'A mesa ainda não está aberta. Chame o garçom.' : 'Esta conta já foi fechada.'); return x; };
     const at = (x, more) => ({ t, k: x.k, m: x.tb || '', ...more });
     const move = (st) => { const u = items(st); return [u.length ? { t, u } : null]; }; // já estava assim: nada a guardar
     switch (t) {
       case 'abrir': {
         const n = text(e.n, 40), people = Math.floor(num(e.people, 0, 99));
         if (a.kind === 'tablet' && !live.tcfg.tablet_open) throw new No('O garçom abre a mesa. Ele já vem.');
-        if (a.kind === 'tablet' || !n) { const m = table('m'), old = tabAt(m); if (old) return [null, { k: old.k }]; const u = uidOk(e.u) ? e.u : C.uid(); return [{ t, m, people, u }, { k: u }]; }
-        const u = uidOk(e.u) ? e.u : C.uid();
+        const u = uidOk(e.u) ? e.u : C.uid(), taken = (m, x) => live.tabs.some((q) => q.g === 'mesa' && !q.end && (q.tb || '') === m && low(q.ps || (m ? '' : q.n)) === low(x));
+        if (a.kind === 'tablet' || !n || e.m) {
+          const m = table('m'), old = tabAt(m), add = a.kind === 'equipe' && !!e.add;
+          if (old && !add) return [null, { k: old.k }];
+          if (n && a.kind !== 'tablet' && taken(m, n)) throw new No('Já há uma comanda com este nome nesta mesa.');
+          return [{ t, m, people, u, ...(n && a.kind !== 'tablet' ? { n } : {}), ...(add ? { add: 1 } : {}) }, { k: u }];
+        }
+        if (taken('', n)) throw new No('Já há uma comanda aberta com este nome: ' + n + '.');
         return [{ t, n, people, u }, { k: u }];
       }
       case 'pedir': {
@@ -286,7 +300,7 @@ function create(ctx) {
         if (live.items.some((i) => u.includes(i.u) && live.tabs.some((x) => x.k === i.k && x.g !== 'mesa'))) throw new No('Este item é de um pedido. Mude na tela de Pedidos quando a internet voltar.');
         return [{ t, u, why: text(e.why, 80) }];
       }
-      case 'chamar': { const m = table('m'), why = text(e.why, 12) || 'garcom', old = live.calls.find((c) => c.c === m && c.y === why); if (old) return [null, { u: old.u }]; const u = uidOk(e.u) ? e.u : C.uid(); return [{ t, m, k: a.tab ? a.tab.k : '', why, x: text(e.x, 120), u }, { u }]; }
+      case 'chamar': { const m = table('m'), why = text(e.why, 12) || 'garcom', old = live.calls.find((c) => c.c === m && c.y === why && (c.k || '') === (a.tab ? a.tab.k : '')); if (old) return [null, { u: old.u }]; const u = uidOk(e.u) ? e.u : C.uid(); return [{ t, m, k: a.tab ? a.tab.k : '', why, x: text(e.x, 120), u }, { u }]; }
       case 'atender': case 'desistir': return [{ t, u: text(e.u, 44) }];
       case 'acabou': { const i = Math.floor(num(e.i, 0, 1e9)); if (!i) throw new No('Escolha o item.'); return [{ t, i, how: ['sempre', ''].includes(e.how) ? e.how : 'hoje' }]; }
       case 'pessoas': return [at(tab(), { people: Math.floor(num(e.people, 1, 99, 1)) })];
@@ -296,7 +310,26 @@ function create(ctx) {
         const fee = e.fee == null ? null : a.kind === 'tablet' ? (num(e.fee, 0, 20) > 0 ? live.cfg.fee : 0) : num(e.fee, 0, 20);
         return [at(tab(), { how, n: Math.floor(num(e.n, 1, 40, 1)), ...(how === 'item' ? { of } : {}), ...(fee === null ? {} : { fee }) })];
       }
-      case 'mudar': return [at(tab(), { to: table('to') })];
+      case 'mudar': return [at(tab(), { to: table('to'), ...(e.all ? { all: 1 } : {}) })];
+      case 'renomear': {
+        const x = tab(), n = text(e.n, 40);
+        if (C.tabsAt(live, x.tb).some((q) => q !== x && low(q.ps) === low(n))) throw new No(n ? 'Já há uma comanda com este nome nesta mesa.' : 'Dê um nome ou número: a mesa tem outra comanda.');
+        if (!x.tb && !n) throw new No('Informe o nome da comanda.');
+        return [at(x, { n, ...(e.people == null ? {} : { people: Math.floor(num(e.people, 0, 99)) }) })];
+      }
+      case 'garcom': return [at(tab(), { w: Math.floor(num(e.w, 0, 1e9)) })];
+      case 'servico': if (!Number.isFinite(+e.fee) || e.fee === null || +e.fee < 0 || +e.fee > 20) throw new No('O serviço vai de 0 a 20%.'); return [at(tab(), { fee: +e.fee })];
+      case 'passar': {
+        const x = tab(), to = live.tabs.find((q) => q.k === e.to && q.g === 'mesa' && !q.end), have = new Set(bill(x).map((l) => l.k)), of = {};
+        for (const [k, n] of Object.entries(e.of && typeof e.of === 'object' ? e.of : {}).slice(0, 80)) if (have.has(k)) of[k] = Math.floor(num(n, 0, 999));
+        if (!to || to === x || !Object.keys(of).length) throw new No('Escolha os itens e a comanda que vai receber.');
+        return [at(x, { to: to.k, of })];
+      }
+      case 'unir': {
+        const x = tab(), de = [...new Set((Array.isArray(e.de) ? e.de : []).slice(0, 40))].filter((k) => k !== x.k && live.tabs.some((q) => q.k === k && q.g === 'mesa' && !q.end));
+        if (!de.length) throw new No('Escolha as comandas para juntar.');
+        return [at(x, { de })];
+      }
       case 'juntar': { const m = table('m'), to = table('to'); return m === to ? [null] : [{ t, m, to }]; }
       case 'separar': return [{ t, m: text(e.m, 20) }];
       case 'soltar': { const x = tab(); if (!a.user && bill(x).length) throw new No('A comanda tem itens. Só quem gerencia pedidos pode cancelar.'); return [at(x)]; }
@@ -320,7 +353,7 @@ function create(ctx) {
     try {
       const [ev, res = {}] = check({ ...a }, e), n = now(), at = Number.isInteger(e.at) && e.at > n - 43200 && e.at <= n ? e.at : n;
       if (ev) {
-        C.apply(live, JSON.parse(JSON.stringify({ ...ev, at })), at);
+        act(live, { ...ev, ref }, at);
         if (ev.t === 'pedir') { const x = live.tabs.find((q) => q.k === ev.k); if (x) delete x.sp; }
         queue.push({ ref, at, de: a.de, by: a.name || '', st: 'wait', ev, res, say: TELL.includes(ev.t) ? say(ev) : '' });
         rev++;
@@ -332,7 +365,7 @@ function create(ctx) {
   function say(ev) {
     const tab = live.tabs.find((x) => x.k === ev.k), n = (tab && tab.n) || ev.n || (live.tables.find((x) => x.c === ev.m) || {}).n || '', to = (live.tables.find((x) => x.c === ev.to) || {}).n || '';
     const list = () => (ev.items || live.items.filter((i) => (ev.u || []).includes(i.u))).map((i) => `${i.q} ${(i._ && i._.n) || i.n}`).join(', ');
-    return { abrir: `Abrir ${n}`, pedir: `${n}: pedido de ${list()}`, aceitar: 'Aceitar o pedido de um cliente', cancelar: `Tirar da conta: ${list() || 'itens'}`, mudar: `Mudar para ${to}`, juntar: `Juntar ${n} com ${to}`, soltar: `Liberar ${n}`, fechar: `${n}: conta recebida, ${money((ev.pays || []).reduce((s, p) => s + p.v, 0))}` }[ev.t] || '';
+    return { abrir: `Abrir ${n}`, pedir: `${n}: pedido de ${list()}`, aceitar: 'Aceitar o pedido de um cliente', cancelar: `Tirar da conta: ${list() || 'itens'}`, mudar: `Mudar para ${to}`, juntar: `Juntar ${n} com ${to}`, passar: `${n}: passar itens para outra comanda`, unir: `${n}: juntar as contas`, soltar: `Liberar ${n}`, fechar: `${n}: conta recebida, ${money((ev.pays || []).reduce((s, p) => s + p.v, 0))}` }[ev.t] || '';
   }
 
   /* ---------------------------------------------------------------- respostas sem internet */
@@ -346,8 +379,9 @@ function create(ctx) {
       const v = `L${rev}.${Math.floor(now() / 60)}`;
       if (q.get('v') === v) return J({ ok: 1, same: 1, v });
       const { devs, tcfg, loja, v: _v, menu: _m, skew: _s, ...s } = live;
-      return J({ ok: 1, v, menu: menu ? menu.h : '', local: 1, ...(op === 'mesa' ? tableState(a) : s) });
+      return J({ ok: 1, v, menu: menu ? menu.h : '', local: 1, ...(op === 'mesa' ? tableState(a, q.get('k')) : s) });
     }
+    if (!post && op === 'meu') return J({ ok: 1, me: null }); // quanto cada um ganhou só a loja sabe
     if (!post) return { status: 503, type: 'text/plain; charset=utf-8', body: Buffer.from('sem internet') };
     if (op === 'ev') {
       const l = (Array.isArray(post.eventos) ? post.eventos : []).filter((x) => x && typeof x === 'object');
@@ -356,7 +390,7 @@ function create(ctx) {
       if (queue.length !== n) { saveQueue(); change(); } // só responde "feito" depois de gravado
       return J({ ok: 1, res });
     }
-    const tab = a.kind === 'tablet' ? tabAt(tableMain(a.c)) : live.tabs.find((x) => x.k === post.k && !x.end);
+    const tab = a.kind === 'tablet' ? tabPick(tableMain(a.c), post.k) : live.tabs.find((x) => x.k === post.k && !x.end);
     if (op === 'conta' && a.kind === 'equipe') {
       if (!tab) return J({ ok: 0, error: 'Esta conta já foi fechada.' }, 422);
       return ctx.print(billDoc(tab), 'caixa') ? J({ ok: 1 }) : J({ ok: 0, go: '', error: 'Nenhuma impressora ligada neste computador.' });
@@ -369,10 +403,10 @@ function create(ctx) {
     }
     return J({ ok: 0, error: 'Isto precisa de internet. Tente quando ela voltar.' }, 422);
   }
-  function tableState(a) {
-    const m = tableMain(a.c), t = live.tables.find((x) => x.c === m) || { n: '' }, tab = tabAt(m);
+  function tableState(a, k) {
+    const m = tableMain(a.c), t = live.tables.find((x) => x.c === m) || { n: '' }, all = C.tabsAt(live, m), tab = tabPick(m, k);
     return {
-      table: t.n, open: !!tab, in: true, ok: true, out: live.out, cfg: { ...live.cfg, ...live.tcfg }, calls: live.calls.filter((c) => c.c === m).map(({ u, y, x, at }) => ({ u, y, x, at })),
+      table: t.n, open: !!all.length, tabs: all.length > 1 ? all.map((x) => ({ k: x.k, n: x.ps || '' })) : [], in: true, ok: true, out: live.out, cfg: { ...live.cfg, ...live.tcfg }, calls: live.calls.filter((c) => c.c === m).map(({ u, y, x, at }) => ({ u, y, x, at })),
       ...(tab ? { k: tab.k, at: tab.o, people: tab.pp || 0, items: live.items.filter((i) => i.k === tab.k), bill: bill(tab), fee: tab.fee == null ? live.cfg.fee : tab.fee } : {}),
     };
   }

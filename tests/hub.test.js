@@ -174,6 +174,38 @@ test('o que a loja recusa fica à vista, com o motivo, e dá para tentar de novo
   assert.equal(m.got.at(-1).t, 'pedir');
   await m.hub.stop(false);
 });
+test('quatro pessoas na mesma mesa: cada comanda com a sua conta, sem internet', async () => {
+  const m = await salao(), c = m.st.tables[1].c, [k1, k2, k3] = [C.uid(), C.uid(), C.uid()], a = line('Hambúrguer duplo', 3), b = line('Refrigerante', 2), go = (...e) => m.send(m.gar, 'garcom', ...e);
+  m.up = false;
+  assert.ok((await go({ t: 'abrir', m: c, people: 1, u: k1 }, { t: 'abrir', m: c, n: 'Ana', add: 1, people: 1, u: k2 }, { t: 'abrir', m: c, add: 1, people: 1, u: k3 })).every((r) => r.ok));
+  assert.ok(!(await go({ t: 'abrir', m: c, n: 'ana', add: 1, u: C.uid() }))[0].ok, 'nome repetido na mesa');
+  assert.ok((await go({ t: 'pedir', k: k1, round: C.uid(), who: '', items: [a] }, { t: 'pedir', k: k2, round: C.uid(), who: '', items: [b] })).every((r) => r.ok));
+  let s = (await m.state(m.kds, 'tela')), t = (k) => s.tabs.find((x) => x.k === k);
+  assert.equal(s.tabs.filter((x) => x.tb === c).length, 3);
+  assert.equal(t(k2).ps, 'Ana');
+  let tb = await m.state(m.tab, 'tablet');
+  assert.ok(tb.open && !tb.k && tb.tabs.length === 3, 'o tablet pergunta de quem é a comanda');
+  assert.match((await m.send(m.tab, 'tablet', { t: 'pedir', round: C.uid(), who: '', items: [line('Pudim')] }))[0].error, /Escolha primeiro/);
+  tb = (await m.req('/mesa_api?op=mesa&como=tablet&k=' + k2, { cookie: m.tab })).j;
+  assert.equal(tb.k, k2); assert.equal(tb.items.length, 1);
+  const key = (await m.req('/mesa_api?op=mesa&como=tablet&k=' + k1, { cookie: m.tab })).j.bill[0].k;
+  assert.ok((await go({ t: 'passar', k: k1, to: k2, of: { [key]: 1 } }, { t: 'servico', k: k2, fee: 0 }, { t: 'garcom', k: k2, w: 7 }))[0].ok);
+  assert.ok(!(await go({ t: 'servico', k: k2, fee: 40 }))[0].ok);
+  s = await m.state(m.kds, 'tela');
+  const p = (n) => item(n).p;
+  assert.equal(C.round2(t(k1).tt), C.round2(s.items.filter((i) => i.k === k1).reduce((x, i) => x + i.q * i.p, 0)));
+  assert.equal(s.items.filter((i) => i.k === k2).reduce((x, i) => x + i.q, 0), 3);
+  assert.equal(t(k2).fee, 0);
+  assert.ok((await go({ t: 'unir', k: k1, de: [k2, k3] }))[0].ok);
+  s = await m.state(m.kds, 'tela');
+  assert.equal(s.tabs.filter((x) => x.tb === c).length, 1);
+  assert.ok(C.round2(t(k1).tt) >= C.round2(p('Refrigerante') * 2));
+  m.up = true;
+  assert.ok(await m.hub.settle());
+  assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'abrir', 'abrir', 'pedir', 'pedir', 'passar', 'servico', 'garcom', 'unir']);
+  assert.equal(m.hub.info().refused.length, 0);
+  await m.hub.stop(false);
+});
 test('Wi-Fi com página de login não é internet', async () => {
   const m = await salao(), real = m.fetch;
   m.fetch = async () => new Response('<html>Entre na rede</html>', { status: 200, headers: { 'content-type': 'text/html' } });
