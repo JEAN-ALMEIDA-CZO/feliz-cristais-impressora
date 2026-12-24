@@ -1,5 +1,12 @@
 # Changelog — Feliz Cristais Gestão
 
+## 3.0.0
+- O painel funciona sem internet: cadastros guardados no computador, fila numerada que não grava duas vezes e escolha de valor quando duas pessoas mudam a mesma coisa.
+- Cópia da loja todo dia, no computador ou no pendrive, trancada com senha e conferida ao gravar.
+- Motor de impressão novo para térmicas (cabo ou rede), com fila, aviso de papel e folha de ajuste.
+- Restaurante sem internet: tablets, cozinha e garçom ligados a este computador.
+- Dois aplicativos novos: Acendia Impressão e Gestor da loja (este mesmo programa, para as outras lojas).
+
 ## 2.4.4
 - Permissão de microfone no Mac para mensagens de voz no atendimento.
 
