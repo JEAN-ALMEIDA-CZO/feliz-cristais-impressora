@@ -1,200 +1,235 @@
 /**
- * Modo offline do painel (Feliz Cristais Gestão).
- * - Com internet: o painel funciona normalmente e, em segundo plano, o app guarda no computador uma cópia de cada
- *   página do painel e de cada arquivo (CSS, JS, imagens) que foi aberto.
- * - Sem internet: o app passa a responder com as cópias guardadas e avisa o usuário. O que for salvo (formulários e
- *   envios do painel) entra numa fila local ("carga").
- * - Quando a conexão volta: a carga é enviada ao servidor, em ordem, e gravada no banco; o painel volta ao normal.
+ * O Gestor sem internet.
+ *   Com internet   guarda no computador as telas do painel, o que elas usam e os cadastros (tudo trancado, vault.js)
+ *   Sem internet   mostra o que está guardado; o que a pessoa salva entra numa fila com número
+ *   Quando volta   compara cada alteração com o que a loja tem agora e envia. Só sai da fila o que a loja confirmou.
+ *                  A mesma coisa mudada nos dois lados espera a pessoa escolher: nada é sobrescrito sem ela ver.
+ *
+ * Situação de cada item: wait (espera a vez) · conflict (escolher o valor) · refused (a loja não aceitou) · unsure (conferir) · other (feito por outra pessoa)
  */
-const fs = require('fs');
-const path = require('path');
+'use strict';
 const crypto = require('crypto');
+const F = require('./forms');
+const consulta = require('./consulta');
 
-const SKIP = /(notify\.php|\/notify(\?|$)|print_api|push_api|push_sub|ao_vivo=|[?&](csv|pacote|baixar|config)=|\/cron\.php|\/track\.php|consent\.php|\/logout|\/sw\.js)/;
-const NO_QUEUE = /(notify|print_api|push_api|push_sub|track\.php|consent\.php|\/login(\.php)?(\?|$)|\/logout)/;
+const SKIP = /(\/gestor(\.php)?(\?|$)|\/notify|print_api|push_api|push_sub|ao_vivo=|[?&](csv|pacote|baixar|config|export|exportar|download|backup|copia)=|\/cron|\/track|consent|\/logout|\/sair|\/sw\.js|\/login)/;
+/** Só com internet: entrar e sair, dinheiro que passa por fora, nota, etiqueta e o que fala com outros serviços. */
+const LIVE = /\/(login|entrar|logout|sair|seguranca|users|permissoes|notas|fiscal|envios|maquininha|pagamentos|conectar|import|importador|manutencao|lgpd|rede|ai|ai_produto|robo|mercadolivre|shopee|tiktokshop|google|meta|instagram_\w+|emails|marketing|api_\w+|central|push_\w+|print_api|impulsiona|ferramentas)(\.php)?(\/|\?|$)/;
+/** Pedidos feitos pela tela, sem trocar de página, que podem esperar a internet. O PDV tem a própria fila (pdv-offline.js). */
+const QUIET = /\/(crm_api|quadro|agenda|comandas|orders|nav_pins|retiradas|entregas_api)(\.php)?(\?|$)/;
+const NETERR = [-7, -21, -100, -101, -102, -105, -106, -109, -118, -130, -137];
+const day = 864e5;
 
+/**
+ * ctx: vault, base() endereço da loja, fetch(url, init), handle(fn|null) liga ou desliga as respostas locais, brand(), on(evento, dado), clock()
+ */
 function create(ctx) {
-  const ses = ctx.session;
-  const dir = path.join(ctx.userData, 'offline');
-  const files = path.join(dir, 'arquivos');
-  fs.mkdirSync(files, { recursive: true });
-  const idxFile = path.join(dir, 'indice.json');
-  const queueFile = path.join(dir, 'carga.json');
-  let index = {};
-  let queue = [];
-  try { index = JSON.parse(fs.readFileSync(idxFile, 'utf8')); } catch (e) {}
-  try { queue = JSON.parse(fs.readFileSync(queueFile, 'utf8')); } catch (e) {}
-  let online = true;
-  let handling = false;
-  let probe = null;
-  let syncing = false;
-  let saveTimer = null;
-  const inflight = new Set();
+  const V = ctx.vault, now = () => (ctx.clock ? ctx.clock() : Date.now());
+  let index = V.json('indice', {}), queue = V.json('fila', []), data = V.json('cadastros', { v: '', at: 0, data: {} }), who = V.json('quem', null);
+  let online = true, probe = null, busy = false, saving = null, tokens = V.json('chaves', []), needLogin = false, closed = false;
+  const inflight = new Set(), key = (u) => 'p-' + crypto.createHash('sha1').update(u).digest('hex');
+  const clean = (u) => u.replace(/#.*$/, '');
+  const origin = () => { try { return new URL(ctx.base()).origin; } catch (e) { return ''; } };
+  const mine = (u) => { try { return new URL(u).origin === origin(); } catch (e) { return false; } };
+  const api = (q) => ctx.base() + '/admin/gestor.php?' + q;
+  const panel = (u) => { try { return /\/(dashboard|admin)(\/|$)/.test(new URL(u).pathname); } catch (e) { return false; } };
+  const saveIndex = () => { clearTimeout(saving); saving = setTimeout(() => V.write('indice', JSON.stringify(index)), 1200); };
+  const saveQueue = () => { V.write('fila', JSON.stringify(queue)); ctx.on('queue'); };
 
-  // Teste em desenvolvimento: com o arquivo FC_SIM_OFFLINE presente, age como se estivesse sem internet
-  const simOff = () => !!(process.env.FC_SIM_OFFLINE && fs.existsSync(process.env.FC_SIM_OFFLINE));
-  const net = (input, init = {}) => {
-    if (simOff()) return Promise.reject(new TypeError('sem internet (simulado)'));
-    return ses.fetch(input, { ...init, bypassCustomProtocolHandlers: true });
-  };
-  const saveIndex = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => fs.writeFile(idxFile, JSON.stringify(index), () => {}), 1500); };
-  const saveQueue = () => fs.writeFileSync(queueFile, JSON.stringify(queue));
-  const key = (u) => crypto.createHash('sha1').update(u).digest('hex');
-  const site = () => { try { return new URL(ctx.siteBase()).origin; } catch (e) { return ''; } };
-  const sameSite = (u) => { try { return new URL(u).origin === site(); } catch (e) { return false; } };
-
-  // ---------------------------------------------------------------- Cópia local (com internet)
-  async function store(url) {
-    if (SKIP.test(url) || inflight.has(url) || simOff()) return;
+  /* ---------------------------------------------------------------- guardar */
+  async function keep(url, page) {
+    url = clean(url);
+    if (SKIP.test(url) || inflight.has(url) || !online) return false;
     inflight.add(url);
     try {
-      const res = await net(url, { signal: AbortSignal.timeout(20000) });
-      const finalUrl = res.url || url;
-      if (res.status !== 200 || (/\/login/.test(new URL(finalUrl).pathname) && !/\/login/.test(new URL(url).pathname))) return;
-      if (/attachment/i.test(res.headers.get('content-disposition') || '')) return;
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (buf.length > 8 * 1048576) return;
-      const k = key(url);
-      fs.writeFileSync(path.join(files, k), buf);
-      index[url] = { k, type: res.headers.get('content-type') || '', at: Date.now() };
-      saveIndex();
-    } catch (e) {
-      // segue sem a cópia
-    } finally {
-      inflight.delete(url);
-    }
+      const r = await ctx.fetch(url, { signal: AbortSignal.timeout(20000), headers: page ? { Accept: 'text/html' } : {} });
+      if (r.status !== 200 || (page && SKIP.test(r.url || url)) || /attachment/i.test(r.headers.get('content-disposition') || '')) return false;
+      const b = Buffer.from(await r.arrayBuffer());
+      if (b.length > 8 * 1048576) return false;
+      put(url, b, r.headers.get('content-type') || '');
+      return true;
+    } catch (e) { return false; } finally { inflight.delete(url); }
   }
-  // Tudo o que o painel carrega com sucesso ganha uma cópia (arquivos só uma vez; páginas a cada visita)
-  ses.webRequest.onCompleted({ urls: ['http://*/*', 'https://*/*'] }, (d) => {
-    if (handling || d.method !== 'GET' || d.statusCode !== 200 || !sameSite(d.url)) return;
-    const page = d.resourceType === 'mainFrame' || d.resourceType === 'subFrame';
-    const asset = ['stylesheet', 'script', 'image', 'font'].includes(d.resourceType);
-    if (page && /\/admin\//.test(new URL(d.url).pathname)) store(d.url);
-    else if (asset && !index[d.url]) store(d.url);
-  });
-
-  function cached(url) {
-    const e = index[url] || index[url.replace(/#.*$/, '')];
-    if (!e) return null;
-    try { return { body: fs.readFileSync(path.join(files, e.k)), type: e.type, at: e.at }; } catch (err) { return null; }
+  function put(url, body, type) { const k = key(url); V.write(k, body); index[url] = { k, type, at: now(), n: body.length }; saveIndex(); }
+  /** A janela terminou de carregar algo da loja: páginas ganham cópia nova, arquivos só uma vez. */
+  function seen(d) {
+    if (!online || d.method !== 'GET' || d.statusCode !== 200 || !mine(d.url)) return;
+    const u = clean(d.url), page = d.resourceType === 'mainFrame' || d.resourceType === 'subFrame', had = index[u];
+    if (page ? panel(u) && (!had || now() - had.at > 45000) : ['stylesheet', 'script', 'image', 'font'].includes(d.resourceType) && !had) keep(u, page);
   }
-  const isNav = (req) => req.headers.get('sec-fetch-mode') === 'navigate' || /text\/html/.test(req.headers.get('accept') || '');
+  const cached = (url) => { const e = index[clean(url)], b = e && V.read(e.k); return b ? { body: b, type: e.type, at: e.at } : null; };
 
-  // ---------------------------------------------------------------- Sem internet: responde com as cópias
-  async function handler(req) {
-    const url = req.url;
-    if (!sameSite(url)) {
-      try { return await net(req); } catch (e) { return new Response('', { status: 503 }); }
-    }
-    if (/\/sw\.js(\?|$)/.test(url)) return new Response('', { status: 404 });
-    const method = req.method.toUpperCase();
-    if (method === 'GET' || method === 'HEAD') {
-      try {
-        const res = await net(req, { signal: AbortSignal.timeout(5000) });
-        setOnline(true);
-        return res;
-      } catch (e) {
-        const c = cached(url);
-        if (c) return new Response(method === 'HEAD' ? null : c.body, { status: 200, headers: { 'content-type': c.type, 'x-fc-offline': String(c.at) } });
-        if (isNav(req)) return new Response(ctx.offlinePage(), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
-        return new Response(JSON.stringify({ ok: false, offline: true, error: 'Sem internet no momento.' }), { status: 503, headers: { 'content-type': 'application/json' } });
+  /** Com internet: quem está logado, cadastros novos e as telas principais. */
+  async function refresh() {
+    if (!online || !ctx.base()) return;
+    try {
+      const s = await session();
+      if (!s) return;
+      const r = await (await ctx.fetch(api('op=dados&tem=' + data.v), { signal: AbortSignal.timeout(40000) })).json();
+      if (r.ok) { data = { v: r.v, at: now(), data: r.same ? data.data : r.data }; V.write('cadastros', JSON.stringify(data)); }
+      const t = await (await ctx.fetch(api('op=telas'), { signal: AbortSignal.timeout(20000) })).json();
+      let n = 0;
+      for (const [u] of t.pages || []) {
+        if (!online || closed) break;
+        const h = index[clean(u)];
+        if (h && now() - h.at < 6 * 3600e3) continue;
+        if (await keep(u, true)) { n++; await assets(u); await new Promise((ok) => setTimeout(ok, 250)); }
       }
-    }
-    // Formulários e envios: guarda na carga
-    const body = Buffer.from(await req.arrayBuffer());
-    const headers = {};
-    req.headers.forEach((v, k) => { if (/^(content-type|accept|x-csrf|x-requested-with|x-print-key)$/i.test(k)) headers[k] = v; });
-    if (NO_QUEUE.test(url)) {
-      return new Response(JSON.stringify({ ok: false, offline: true, error: 'Sem internet no momento.' }), { status: 503, headers: { 'content-type': 'application/json' } });
-    }
-    const referer = req.headers.get('referer') || url;
-    queue.push({ id: crypto.randomUUID(), url, method, headers, body: body.toString('base64'), at: Date.now(), page: referer });
-    saveQueue();
-    ctx.onQueued(queue.length, isNav(req));
-    if (isNav(req)) return new Response(null, { status: 303, headers: { location: referer } });
-    return new Response(JSON.stringify({ ok: true, queued: true, offline: true, message: 'Sem internet: guardado no app e será enviado quando a conexão voltar.' }), { status: 202, headers: { 'content-type': 'application/json' } });
+      prune();
+      ctx.on('kept', n);
+    } catch (e) { /* tenta na próxima vez */ }
   }
-  function intercept(on) {
-    if (on === handling) return;
-    handling = on;
-    for (const scheme of ['http', 'https']) {
-      try {
-        if (on) ses.protocol.handle(scheme, handler); else ses.protocol.unhandle(scheme);
-      } catch (e) {}
+  /** O que a tela guardada usa (estilo, script, imagem), para ela abrir inteira. */
+  async function assets(url) {
+    const c = cached(url);
+    if (!c) return;
+    for (const m of new Set([...c.body.toString('utf8').matchAll(/(?:src|href)="([^"]+\.(?:css|js|woff2|webp|png|jpe?g|svg)(?:\?[^"]*)?)"/g)].map((x) => F.un(x[1])))) {
+      let u;
+      try { u = new URL(m, url).href; } catch (e) { continue; }
+      if (mine(u) && !index[clean(u)]) await keep(u, false);
     }
+  }
+  /** Tela que ninguém abre há 60 dias sai do computador. */
+  function prune() { for (const [u, e] of Object.entries(index)) if (now() - e.at > 60 * day && panel(u)) { V.del(e.k); delete index[u]; } saveIndex(); }
+  async function session() {
+    const r = await ctx.fetch(api('op=sessao'), { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    if (r.status === 401) { needLogin = true; ctx.on('login'); return null; }
+    let s = null;
+    try { s = await r.json(); } catch (e) { /* loja ainda sem esta parte, ou em manutenção */ }
+    if (!s || !s.ok) return null;
+    needLogin = false;
+    who = { id: s.user.id, name: s.user.name, csrf: s.csrf, copy: !!s.copy };
+    if (!tokens.includes(s.csrf)) { tokens = [...tokens, s.csrf].slice(-20); V.write('chaves', JSON.stringify(tokens)); }
+    V.write('quem', JSON.stringify(who));
+    ctx.on('who', s);
+    return s;
   }
 
-  // ---------------------------------------------------------------- Estado da conexão
+  /* ---------------------------------------------------------------- responder sem internet */
+  const html = (b, code = 200) => new Response(b, { status: code, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  const json = (d, code) => new Response(JSON.stringify(d), { status: code, headers: { 'content-type': 'application/json; charset=utf-8' } });
+  const nav = (r) => r.headers.get('sec-fetch-mode') === 'navigate' || (r.headers.get('sec-fetch-dest') || '') === 'iframe' || /text\/html/.test(r.headers.get('accept') || '');
+  async function answer(req) {
+    const url = req.url, u = new URL(url);
+    if (!mine(url)) { try { return await ctx.fetch(req); } catch (e) { return Response.error(); } }
+    if (u.pathname.startsWith('/__gestor')) return html(consulta.page(u, { data, brand: ctx.brand(), queue: list(), now: now(), base: ctx.base() }));
+    if (/\/sw\.js$/.test(u.pathname)) return new Response('', { status: 404 });
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const c = cached(url) || (panel(url) && !u.search ? cached(url.replace(/\/$/, '')) || cached(url + '/') : null);
+      if (c) return new Response(req.method === 'HEAD' ? null : c.body, { status: 200, headers: { 'content-type': c.type, 'x-gestor-copia': String(c.at) } });
+      if (nav(req)) return html(consulta.missing(u, { data, brand: ctx.brand(), now: now(), base: ctx.base() }));
+      return /\/(balcao|pdv)/.test(u.pathname) ? Response.error() : json({ ok: false, offline: true, error: 'Sem internet no momento.' }, 503);
+    }
+    const isNav = nav(req), back = req.headers.get('referer') || url;
+    if (LIVE.test(u.pathname + u.search) || (!isNav && !QUIET.test(u.pathname))) {
+      if (/\/(balcao|pdv)/.test(u.pathname)) return Response.error(); // o PDV guarda a venda na fila dele
+      return isNav ? html(consulta.live(back, { brand: ctx.brand() })) : json({ ok: false, offline: true, error: 'Isto precisa de internet. Tente quando a conexão voltar.' }, 503);
+    }
+    const body = Buffer.from(await req.arrayBuffer()), headers = {};
+    if (body.length > 30 * 1048576) return html(consulta.live(back, { brand: ctx.brand(), why: 'O arquivo é grande demais para guardar. Envie quando a internet voltar.' }));
+    req.headers.forEach((v, k) => { if (/^(content-type|accept|x-csrf|x-requested-with)$/i.test(k)) headers[k] = v; });
+    add({ url, headers, body, page: back, nav: isNav });
+    return isNav ? new Response(null, { status: 303, headers: { location: back } }) : json({ ok: true, queued: true, offline: true, message: 'Guardado neste computador. Vai para a loja quando a internet voltar.' }, 202);
+  }
+  function add({ url, headers, body, page, nav: isNav }) {
+    const id = crypto.randomUUID(), it = { id, url, headers, page: clean(page), nav: isNav, at: now(), user: who ? { id: who.id, name: who.name } : null, st: 'wait', title: '', what: [], say: '' };
+    V.write('c-' + id, body);
+    const c = isNav ? cached(page) : null, b = F.readBody(body, headers['content-type'] || '');
+    if (c) {
+      const h = c.body.toString('utf8'), f = b && F.match(F.parse(h), F.bodyValues(b));
+      it.title = F.title(h);
+      if (f) { V.write('b-' + id, h); it.base = true; it.what = F.changes(f, F.bodyValues(b)).slice(0, 12).map(({ label, from, to }) => ({ label, from, to })); it.say = f.say; }
+    }
+    queue.push(it);
+    saveQueue();
+    ctx.on('queued', { n: queue.length, nav: isNav, title: it.title });
+    return id;
+  }
+
+  /* ---------------------------------------------------------------- conexão */
   function setOnline(v) {
     if (online === v) return;
     online = v;
     clearInterval(probe);
-    if (!v) {
-      intercept(true);
-      probe = setInterval(check, 8000);
-      ctx.onState(false, queue.length);
-    } else {
-      intercept(false);
-      ctx.onState(true, queue.length);
-      sync();
-    }
+    ctx.handle(v ? null : answer);
+    if (!v) probe = setInterval(check, 8000);
+    ctx.on('net', v);
+    if (v) sync().then(() => refresh());
   }
   async function check() {
-    try {
-      const r = await net(ctx.siteBase() + '/manifest.php?app=admin', { cache: 'no-store', signal: AbortSignal.timeout(6000) });
-      setOnline(r.status < 500);
-    } catch (e) {
-      setOnline(false);
-    }
+    if (!ctx.base()) return;
+    try { const r = await ctx.fetch(ctx.base() + '/admin/gestor.php?op=marca', { cache: 'no-store', signal: AbortSignal.timeout(6000) }); setOnline(r.status < 500); } catch (e) { setOnline(false); }
   }
-  /** O painel não carregou por falta de conexão: liga o modo offline. */
-  function failed(code) {
-    // -106 sem internet, -105 nome não resolvido, -102 recusado, -118 tempo esgotado, -109 inacessível, -21 rede mudou
-    if ([-106, -105, -102, -118, -109, -21, -7, -101, -100, -130, -137].includes(code)) setOnline(false);
-  }
+  const failed = (code) => { if (NETERR.includes(code)) setOnline(false); };
 
-  /** Envia a carga pendente ao servidor, na ordem em que foi feita. */
+  /* ---------------------------------------------------------------- enviar */
+  const swap = (s) => { let t = s; for (const k of tokens) if (k !== who.csrf) t = t.replaceAll(k, who.csrf); return t; };
   async function sync() {
-    if (syncing || !queue.length || !online) return;
-    syncing = true;
-    let sent = 0;
-    let bad = 0;
-    while (queue.length) {
-      const it = queue[0];
-      try {
-        const res = await net(it.url, { method: it.method, headers: it.headers, body: Buffer.from(it.body, 'base64'), signal: AbortSignal.timeout(30000) });
-        if (res.status >= 400) bad++; else sent++;
-        queue.shift();
+    if (busy || !online || !queue.some((i) => i.st === 'wait')) return null;
+    busy = true;
+    const res = { sent: 0, stuck: 0, left: 0 }, held = new Set(queue.filter((i) => i.st !== 'wait').map((i) => i.url)); // o que parou segura o que vem depois na mesma tela
+    ctx.on('sync', true);
+    try {
+      const s = await session();
+      if (!s) { if (!needLogin) setTimeout(check, 1000); return null; }
+      for (const it of [...queue]) {
+        if (!online || closed) break;
+        if (it.st !== 'wait' || held.has(it.url)) continue;
+        if (it.user && it.user.id !== s.user.id && !it.asMe) { Object.assign(it, { st: 'other', error: `Feito por ${it.user.name}.` }); held.add(it.url); res.stuck++; saveQueue(); continue; }
+        const r = await send(it);
+        if (r === 'stop') break;
+        if (r === 'ok') { res.sent++; drop(it.id); delete index[it.page]; } else { res.stuck++; held.add(it.url); }
         saveQueue();
-      } catch (e) {
-        setOnline(false); // caiu de novo: continua depois
-        break;
       }
-    }
-    syncing = false;
-    ctx.onSynced(sent, bad, queue.length);
+      res.left = queue.length;
+      return res;
+    } catch (e) { setOnline(false); return null; } finally { busy = false; ctx.on('sync', false); ctx.on('synced', res); }
   }
-
-  /** Guarda as páginas principais do painel para usar sem internet. */
-  async function precache(paths) {
-    for (const p of paths) {
-      if (!online) return;
-      await store(ctx.siteBase() + '/' + p);
+  async function send(it) {
+    let body = V.read('c-' + it.id);
+    if (!body) { Object.assign(it, { st: 'refused', error: 'O conteúdo desta alteração não abre mais neste computador.' }); return 'no'; }
+    const type = it.headers['content-type'] || '';
+    let b = F.readBody(body, type);
+    if (it.base && b) {
+      const base = V.read('b-' + it.id), r = await ctx.fetch(it.page, { signal: AbortSignal.timeout(20000), headers: { Accept: 'text/html' } });
+      if (/\/(login|entrar)/.test(r.url || '')) { needLogin = true; ctx.on('login'); return 'stop'; }
+      const mineV = F.bodyValues(b), bf = base && F.match(F.parse(base.toString('utf8')), mineV), nf = r.status === 200 && F.match(F.parse(await r.text()), mineV);
+      if (bf && nf) {
+        const m = F.merge(bf, nf, mineV, it.choice || {});
+        if (m.conflicts.length) { Object.assign(it, { st: 'conflict', conflicts: m.conflicts, error: '' }); return 'no'; }
+        b = F.apply(b, m.set);
+        body = F.writeBody(b);
+      } else if (bf && !nf) { Object.assign(it, { st: 'refused', error: 'Este cadastro não está mais na loja. Abra a tela para conferir.' }); return 'no'; }
     }
+    body = b && b.kind === 'multi' ? F.writeBody({ ...b, parts: b.parts.map((p) => (p.value === undefined ? p : { ...p, value: swap(p.value) })) }) : Buffer.from(swap(body.toString('utf8')));
+    const headers = { ...it.headers, 'X-Gestor-Ref': it.id, 'X-Gestor-At': String(Math.floor(it.at / 1000)) };
+    for (const k of Object.keys(headers)) if (/^x-csrf$/i.test(k)) headers[k] = who.csrf;
+    const r = await ctx.fetch(it.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(40000), redirect: 'follow' });
+    let d = null;
+    try { d = await r.json(); } catch (e) { /* não é a resposta combinada */ }
+    if (d && d.login) { needLogin = true; ctx.on('login'); return 'stop'; }
+    if (d && d.ok) return 'ok';
+    if (!d && r.status >= 500) return 'stop'; // manutenção: tenta depois, com o mesmo número
+    Object.assign(it, d && d.unsure ? { st: 'unsure', error: d.error } : { st: 'refused', error: (d && d.error) || 'A loja não aceitou esta alteração.' });
+    return 'no';
   }
-
-  if (process.env.FC_SIM_OFFLINE) setInterval(() => { if (simOff() && online) setOnline(false); }, 2000);
+  function drop(id) { queue = queue.filter((i) => i.id !== id); V.del('c-' + id); V.del('b-' + id); }
+  const get = (id) => queue.find((i) => i.id === id);
+  /** Lista para a tela, sem o conteúdo bruto. */
+  const list = () => queue.map(({ id, st, at, title, what, say, error, conflicts, user, page, url }) => ({ id, st, at, title: title || 'Alteração no painel', what, say, error: error || '', conflicts: (conflicts || []).map(({ name, label, base, mine: m, now: n }) => ({ name, label, base, mine: m, now: n })), user: user ? user.name : '', page: page || url }));
 
   return {
-    isOnline: () => online,
-    pending: () => queue.length,
-    sync,
-    check,
-    failed,
-    precache,
-    // Chamado quando uma requisição do app (avisos, impressão) falha por conexão
-    lost: () => setOnline(false),
+    isOnline: () => online, needLogin: () => needLogin, who: () => who, list, pending: () => queue.length, stuck: () => queue.filter((i) => i.st !== 'wait').length,
+    info: () => ({ at: data.at, pages: Object.keys(index).filter(panel).length, bytes: Object.values(index).reduce((n, e) => n + (e.n || 0), 0), counts: Object.fromEntries(Object.entries(data.data).map(([k, v]) => [k, v.length])) }),
+    seen, keep, refresh, check, failed, sync, add, answer, session, lost: () => setOnline(false),
+    /** Escolha de quem viu o conflito: { campo: 'mine' | 'now' } */
+    resolve(id, picks) { const it = get(id); if (!it || it.st !== 'conflict') return false; it.choice = { ...(it.choice || {}), ...Object.fromEntries(it.conflicts.map((c) => [c.name, { pick: picks[c.name] === 'now' ? 'now' : 'mine', now: c.raw }])) }; it.st = 'wait'; it.conflicts = []; saveQueue(); sync(); return true; },
+    /** Tentar de novo (recusada), enviar em meu nome (de outra pessoa) ou dar como conferida. */
+    retry(id) { const it = get(id); if (!it || it.st === 'conflict') return false; if (it.st === 'other') it.asMe = true; it.st = 'wait'; it.error = ''; saveQueue(); sync(); return true; },
+    discard(id) { if (!get(id)) return false; drop(id); saveQueue(); sync(); return true; },
+    /** O que já foi guardado para esta página: a tela mostra os valores novos, e não os antigos. */
+    edits(page) { const p = clean(page), o = []; for (const it of queue) if (it.base && it.page === p) { const b = V.read('c-' + it.id), r = b && F.readBody(b, it.headers['content-type'] || ''); if (r) o.push(F.bodyValues(r)); } return o; },
+    close() { closed = true; clearInterval(probe); clearTimeout(saving); V.write('indice', JSON.stringify(index)); },
   };
 }
-
 module.exports = { create };
