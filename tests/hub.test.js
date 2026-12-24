@@ -179,10 +179,11 @@ test('quatro pessoas na mesma mesa: cada comanda com a sua conta, sem internet',
   m.up = false;
   assert.ok((await go({ t: 'abrir', m: c, people: 1, u: k1 }, { t: 'abrir', m: c, n: 'Ana', add: 1, people: 1, u: k2 }, { t: 'abrir', m: c, add: 1, people: 1, u: k3 })).every((r) => r.ok));
   assert.ok(!(await go({ t: 'abrir', m: c, n: 'ana', add: 1, u: C.uid() }))[0].ok, 'nome repetido na mesa');
-  assert.ok((await go({ t: 'pedir', k: k1, round: C.uid(), who: '', items: [a] }, { t: 'pedir', k: k2, round: C.uid(), who: '', items: [b] })).every((r) => r.ok));
+  assert.ok((await go({ t: 'pedir', k: k1, round: C.uid(), who: '', items: [a] }, { t: 'pedir', k: k2, round: C.uid(), who: '', items: [b] }, { t: 'pedir', k: k3, round: C.uid(), who: '', items: [line('Pudim')] })).every((r) => r.ok));
   let s = (await m.state(m.kds, 'tela')), t = (k) => s.tabs.find((x) => x.k === k);
   assert.equal(s.tabs.filter((x) => x.tb === c).length, 3);
   assert.equal(t(k2).ps, 'Ana');
+  const num = t(k3).ps; assert.match(num, /^\d+$/, 'sem nome, ganha um número');
   let tb = await m.state(m.tab, 'tablet');
   assert.ok(tb.open && !tb.k && tb.tabs.length === 3, 'o tablet pergunta de quem é a comanda');
   assert.match((await m.send(m.tab, 'tablet', { t: 'pedir', round: C.uid(), who: '', items: [line('Pudim')] }))[0].error, /Escolha primeiro/);
@@ -200,9 +201,10 @@ test('quatro pessoas na mesma mesa: cada comanda com a sua conta, sem internet',
   s = await m.state(m.kds, 'tela');
   assert.equal(s.tabs.filter((x) => x.tb === c).length, 1);
   assert.ok(C.round2(t(k1).tt) >= C.round2(p('Refrigerante') * 2));
+  assert.deepEqual([...new Set(s.items.filter((i) => i.k === k1).map((i) => i.w || ''))].sort(), ['', 'Ana', 'Comanda ' + num]);
   m.up = true;
   assert.ok(await m.hub.settle());
-  assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'abrir', 'abrir', 'pedir', 'pedir', 'passar', 'servico', 'garcom', 'unir']);
+  assert.deepEqual(m.got.map((e) => e.t), ['abrir', 'abrir', 'abrir', 'pedir', 'pedir', 'pedir', 'passar', 'servico', 'garcom', 'unir']);
   assert.equal(m.hub.info().refused.length, 0);
   await m.hub.stop(false);
 });

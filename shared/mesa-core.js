@@ -155,7 +155,8 @@
 
   /** Duas contas viram uma: tudo o que era de a passa para b. O nome de cada um fica nos itens, para dividir por pessoa. */
   function merge(s, a, b) {
-    for (const i of s.items) if (!i.w && (i.k === a.k && a.ps || i.k === b.k && b.ps)) i.w = i.k === a.k ? a.ps : b.ps;
+    const sign = t => /^\d+$/.test(t.ps || '') ? 'Comanda ' + t.ps : t.ps;
+    for (const i of s.items) if (!i.w && (i.k === a.k && a.ps || i.k === b.k && b.ps)) i.w = sign(i.k === a.k ? a : b);
     for (const i of s.items) if (i.k === a.k) i.k = b.k;
     for (const c of s.calls) if (c.k === a.k) c.k = b.k;
     b.tt = round2((b.tt || 0) + (a.tt || 0)); b.pp = (b.pp || 0) + (a.pp || 0); delete b.sp;
