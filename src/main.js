@@ -147,9 +147,9 @@ async function quiet() { if (panel && inPanel(panel.webContents.getURL()) && !(a
 
 async function brand() { try { const d = await (await web(config.site + '/admin/gestor.php?op=marca', { cache: 'no-store', signal: AbortSignal.timeout(12000) })).json(); if (d.ok) setBrand(d); return d; } catch (e) { return null; } }
 async function setBrand(d) {
-  const color = hex(d.color, '#4B2E6B'), was = config.brandKey, key = [d.store, d.logo, d.icon, color].join('|');
+  const color = hex(d.color, '#4B2E6B'), was = config.brandKey, seg = /^[a-z]{2,20}$/.test(d.seg || '') ? d.seg : '', key = [d.store, d.logo, d.icon, color, seg].join('|');
   if (was === key) return;
-  Object.assign(config, { store: str(d.store, 80), color, panel: d.panel || '', login: d.login || '' });
+  Object.assign(config, { store: str(d.store, 80), color, seg, panel: d.panel || '', login: d.login || '' });
   const pic = async (u) => { try { const r = await web(u, { signal: AbortSignal.timeout(12000) }), b = Buffer.from(await r.arrayBuffer()); return r.ok && b.length < 1.5e6 && /^image\//.test(r.headers.get('content-type') || '') ? `data:${r.headers.get('content-type').split(';')[0]};base64,${b.toString('base64')}` : null; } catch (e) { return null; } };
   const [logo, icon] = await Promise.all([d.logo ? pic(d.logo) : '', d.icon ? pic(d.icon) : '']);
   if (logo !== null) config.logo = logo;
@@ -414,7 +414,7 @@ function state() {
   stayAwake(h.on && h.up);
   const c = copyCfg(), snap = engine ? engine.snapshot() : { printers: [], jobs: [], net: {}, waiting: 0, today: 0, paused: false };
   return {
-    ...snap, ready: !!config.site, app: NAME, mode, view, booted, site: config.site, store: config.store || NAME, logo: config.logo, color: barColor(), ink: ink(barColor()), linked: !!config.key, link, roles: config.roles.length ? config.roles : ROLES, profiles: makeDesk.profiles(), paper: config.paper, name: config.name, version: app.getVersion(), update, os: process.platform, full: !!(win && !win.isDestroyed() && win.isFullScreen()),
+    ...snap, ready: !!config.site, app: NAME, mode, view, booted, site: config.site, store: config.store || NAME, logo: config.logo, seg: config.seg || '', color: barColor(), ink: ink(barColor()), linked: !!config.key, link, roles: config.roles.length ? config.roles : ROLES, profiles: makeDesk.profiles(), paper: config.paper, name: config.name, version: app.getVersion(), update, os: process.platform, full: !!(win && !win.isDestroyed() && win.isFullScreen()),
     online: !off || off.isOnline(), busy: !!off && off.busy(), login: alerts.on === false || (!!off && off.needLogin()), user: off && off.who() ? off.who().name : '', can: !!(off && off.who() && off.who().copy), alerts: alerts.n, queue: off ? off.list() : [], data: off ? off.info() : { counts: {}, at: 0, pages: 0 },
     hub: { ...h, qr: qrOf(h.url), can: off && off.who() ? off.who().mesa || 0 : 0 },
     options: { autostart: config.autostart, notify: config.notify, sound: config.sound },
@@ -495,7 +495,7 @@ const api = {
     if (hub && hub.isOn() && !(await hub.unlink())) return { error: 'Ainda há toques do salão para enviar. Espere a loja receber antes de trocar.' };
     engine.stop(); if (off) { off.close(); ses().protocol.isProtocolHandled('https') && ses().protocol.unhandle('https'); }
     off = null; hub = null; vault = null; alerts = { on: null, n: 0, last: -1 };
-    Object.assign(config, { site: '', key: '', store: '', logo: '', icon: '', brandKey: '', panel: '', roles: [], printers: [] }); appIcon = null;
+    Object.assign(config, { site: '', key: '', store: '', logo: '', seg: '', icon: '', brandKey: '', panel: '', roles: [], printers: [] }); appIcon = null;
     save();
     if (panel) { win.contentView.removeChildView(panel); panel.webContents.close(); panel = null; }
     ses().clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb'] }).catch(() => {});

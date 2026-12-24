@@ -1,5 +1,10 @@
 # Changelog — Feliz Cristais Gestão
 
+## 3.0.1
+- Ícones novos nas telas do Acendia Impressão e do Gestor da loja, os mesmos do painel: chama na Acendia, símbolo do ramo na loja.
+- Ligar à loja: a cena mostra o endereço no letreiro e o código na tela enquanto você digita, e a tomada encaixa quando a loja aceita.
+- Impressora desenhada com fio e tomada de verdade; ondas enquanto procura na rede.
+
 ## 3.0.0
 - O painel funciona sem internet: cadastros guardados no computador, fila numerada que não grava duas vezes e escolha de valor quando duas pessoas mudam a mesma coisa.
 - Cópia da loja todo dia, no computador ou no pendrive, trancada com senha e conferida ao gravar.

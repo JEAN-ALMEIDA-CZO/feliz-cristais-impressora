@@ -1,7 +1,7 @@
 {
   "name": "feliz-cristais-gestao",
   "productName": "Feliz Cristais Gestão",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Painel da loja Feliz Cristais no computador: funciona sem internet, imprime os pedidos, avisa na hora e guarda uma cópia da loja (Windows e Mac).",
   "main": "src/main.js",
   "author": "Feliz Cristais",

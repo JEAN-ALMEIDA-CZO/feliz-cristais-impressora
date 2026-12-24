@@ -5,18 +5,29 @@ const $ = (s, r = document) => r.querySelector(s), A = window.acendia;
 const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let S = null, view = '', step = '', cur = null, founds = [], hunting = false, sentPrinter = null, known = new Set(), first = true;
 
-const ICO = {
-  pedido: '<path d="M6 8h12l-1 12H7zM9 8a3 3 0 0 1 6 0"/>', nota: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>', cozinha: '<path d="M7 3v7a2 2 0 0 0 4 0V3M9 12v9M16 3c-2 2-2 8 0 9v9"/>', bar: '<path d="M5 4h14l-7 8zM12 12v8M8 20h8"/>', conta: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 9h6M9 13h3"/>',
-  caixa: '<path d="M4 10h16v10H4zM7 10V5h7v5M10 15h4"/>', a4: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>', teste: '<path d="M5 13l4 4L19 7"/>', net: '<path d="M4 9a12 12 0 0 1 16 0M7 12.5a7.5 7.5 0 0 1 10 0M10 16a3 3 0 0 1 4 0M12 19.5v.01"/>', usb: '<path d="M8 3h8v6H8zM6 9h12v5a6 6 0 0 1-12 0zM12 20v2"/>', sheet: '<path d="M7 9V3h10v6M7 17H4V9h16v8h-3M7 14h10v7H7z"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+/* Ícones: o mesmo dicionário do site (icons.js). WHO é de quem é a tela: a Acendia ou o ramo da loja. */
+let WHO = 'acendia';
+const kitOf = () => ICONS.kit[WHO] || ICONS.kit.generico;
+const ICO = { pedido: 'bag', nota: 'receipt', cozinha: 'cutlery', bar: 'cup', conta: 'bill', caixa: 'cash', a4: 'doc', teste: 'check', net: 'wifi', sheet: 'printer', x: 'close' };
+const seal = ([x, y, z], c = 'im') => `<path class="${c}" fill-rule="evenodd" transform="translate(${x - z / 2} ${y - z / 2}) scale(${z / 100})" d="${ICONS.mark[kitOf()[0]]}"/>`;
+/** Linha com o símbolo: menus, botões e listas. */
+const ico = (k, w = 1.75) => { const [d, m, a, f, s] = ICONS.line[ICO[k] || k] || ICONS.line.bag; return `<svg class="ico" viewBox="0 0 24 24" stroke-width="${w}" aria-hidden="true">${d ? `<path d="${d}"/>` : ''}${a ? `<path class="is" d="${a}"/>` : ''}${f ? `<path class="im" d="${f}"/>` : ''}${s ? `<path class="in" d="${s}"/>` : ''}${m ? seal(m) : ''}</svg>`; };
+/** Desenho cheio dentro da forma da marca: atalhos e escolhas grandes. */
+let tileN = 0;
+const tile = (k) => {
+  const [form, [cx, cy, box]] = ICONS.shape[kitOf()[1]], h = box / 2, g = 'tl' + ++tileN;
+  return `<svg class="tile" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="ta"/><stop offset="1" class="tk"/></linearGradient></defs>${form.replace('url(#G)', `url(#${g})`)}<g transform="translate(${cx - h} ${cy - h}) scale(${box / 32})">${ICONS.solid[ICO[k] || k] || ICONS.solid.printer}</g></svg>`;
 };
-const ico = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[k] || ICO.pedido}</svg>`;
+/** Botões da página que só dizem o nome do ícone (data-ico). Roda de novo quando a loja muda de ramo. */
+function icons(who) { if (who && who === WHO) return; WHO = who || WHO; document.querySelectorAll('[data-ico]').forEach((b) => { const o = $(':scope > .ico', b); if (o) o.remove(); b.insertAdjacentHTML('afterbegin', ico(b.dataset.ico)); }); }
+icons();
 const hhmm = (t) => { const d = new Date(t); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString('pt-BR').slice(0, 5) : d.toLocaleDateString('pt-BR').slice(0, 5); };
 const cups = (n) => `${n} ${n === 1 ? 'cupom' : 'cupons'}`;
 /** Só troca o HTML quando mudou: não perde o foco nem reinicia animação. */
 const paint = (el, html) => { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } };
 let artN = 0;
 function art(el, mood, label = '') {
-  if (!el.firstElementChild) { const id = 'cut' + ++artN; el.innerHTML = $('#t-printer').innerHTML.replaceAll('CUT', id); }
+  if (!$(':scope > .pr', el)) { const id = 'cut' + ++artN; el.innerHTML = $('#t-printer').innerHTML.replaceAll('CUT', id); }
   if (el.dataset.pm !== mood) el.dataset.pm = mood;
   $('.pr', el).setAttribute('aria-label', label || 'Impressora de cupom');
 }
@@ -116,7 +127,7 @@ function drawFounds() {
     const h = $('[data-hunt]', box.parentNode);
     if (h) h.hidden = !hunting;
     const list = [...founds].sort((a, b) => (b.thermal ? 1 : 0) - (a.thermal ? 1 : 0));
-    paint(box, list.map((p) => `<button class="found" data-found="${founds.indexOf(p)}"${p.known ? ' disabled' : ''}><i>${ico(p.kind === 'net' ? 'net' : p.kind === 'driver' ? 'sheet' : 'usb')}</i><span><b>${esc(p.name)}</b><small>${esc(p.sub)}</small></span>${p.known ? '<em>Já na lista</em>' : p.thermal ? '<em>De cupom</em>' : ''}</button>`).join('') || (hunting ? '' : '<div class="none" style="min-height:130px"><b>Nenhuma apareceu</b><p>Veja se ela está ligada e com o cabo firme. Na primeira vez no cabo USB, instale o programa que vem com ela.</p></div>'));
+    paint(box, list.map((p) => `<button class="found" data-found="${founds.indexOf(p)}"${p.known ? ' disabled' : ''}><i>${tile(p.kind === 'net' ? 'net' : p.kind === 'driver' ? 'sheet' : 'usb')}</i><span><b>${esc(p.name)}</b><small>${esc(p.sub)}</small></span>${p.known ? '<em>Já na lista</em>' : p.thermal ? '<em>De cupom</em>' : ''}</button>`).join('') || (hunting ? '' : '<div class="none" style="min-height:130px"><b>Nenhuma apareceu</b><p>Veja se ela está ligada e com o cabo firme. Na primeira vez no cabo USB, instale o programa que vem com ela.</p></div>'));
   });
 }
 A.on('found', (p) => { founds.push(p); drawFounds(); });
