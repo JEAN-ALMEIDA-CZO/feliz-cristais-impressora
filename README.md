@@ -22,7 +22,7 @@ Quem tem a versão 2 do Feliz Cristais Gestão recebe a 3 sozinho: endereço, im
 
 ## Acendia Impressão
 
-- Liga na loja com o código de 6 letras mostrado em *Impressão* no painel.
+- Liga na loja com o código de 6 números mostrado em *Impressão* no painel.
 - Acha a impressora no cabo ou na rede, manda o teste e deixa ajustada. Fala direto com térmicas ESC/POS (Epson TM-T20, TM-T20X e compatíveis),
   em 58 ou 80 mm, com corte, gaveta e QR Code. Impressora comum imprime pela janela do sistema.
 - A fila fica no computador: sem papel, tampa aberta ou cabo solto, o cupom espera e sai depois.
