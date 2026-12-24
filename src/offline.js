@@ -26,6 +26,7 @@ const day = 864e5;
 function create(ctx) {
   const V = ctx.vault, now = () => (ctx.clock ? ctx.clock() : Date.now());
   let index = V.json('indice', {}), queue = V.json('fila', []), data = V.json('cadastros', { v: '', at: 0, data: {} }), who = V.json('quem', null);
+  let pages = V.json('telas', []);
   let online = true, probe = null, busy = false, saving = null, tokens = V.json('chaves', []), needLogin = false, closed = false;
   const inflight = new Set(), key = (u) => 'p-' + crypto.createHash('sha1').update(u).digest('hex');
   const clean = (u) => u.replace(/#.*$/, '');
@@ -68,6 +69,7 @@ function create(ctx) {
       const r = await (await ctx.fetch(api('op=dados&tem=' + data.v), { signal: AbortSignal.timeout(40000) })).json();
       if (r.ok) { data = { v: r.v, at: now(), data: r.same ? data.data : r.data }; V.write('cadastros', JSON.stringify(data)); }
       const t = await (await ctx.fetch(api('op=telas'), { signal: AbortSignal.timeout(20000) })).json();
+      if (t.ok) { pages = t.pages; V.write('telas', JSON.stringify(pages)); }
       let n = 0;
       for (const [u] of t.pages || []) {
         if (!online || closed) break;
@@ -131,18 +133,20 @@ function create(ctx) {
     add({ url, headers, body, page: back, nav: isNav });
     return isNav ? new Response(null, { status: 303, headers: { location: back } }) : json({ ok: true, queued: true, offline: true, message: 'Guardado neste computador. Vai para a loja quando a internet voltar.' }, 202);
   }
-  function add({ url, headers, body, page, nav: isNav }) {
-    const id = crypto.randomUUID(), it = { id, url, headers, page: clean(page), nav: isNav, at: now(), user: who ? { id: who.id, name: who.name } : null, st: 'wait', title: '', what: [], say: '' };
+  /** unsure: a internet caiu no meio do envio e não dá para saber se a loja gravou. */
+  function add({ url, headers, body, page, nav: isNav, at, unsure }) {
+    const id = crypto.randomUUID(), it = { id, url, headers, page: clean(page), nav: isNav, at: at || now(), user: who ? { id: who.id, name: who.name } : null, st: 'wait', title: '', name: '', what: [], ...(unsure ? { st: 'unsure', error: 'A internet caiu bem na hora de salvar. Abra a tela e veja se ficou gravado.' } : {}) };
     V.write('c-' + id, body);
-    const c = isNav ? cached(page) : null, b = F.readBody(body, headers['content-type'] || '');
+    const c = cached(page), b = F.readBody(body, headers['content-type'] || ''), bv = b ? F.bodyValues(b) : {};
+    it.name = String((['name', 'customer_name', 'title', 'nome'].map((k) => (bv[k] || [])[0]).find((v) => v && v.trim()) || '')).trim().slice(0, 90);
     if (c) {
-      const h = c.body.toString('utf8'), f = b && F.match(F.parse(h), F.bodyValues(b));
+      const h = c.body.toString('utf8'), f = isNav && b && F.match(F.parse(h), bv);
       it.title = F.title(h);
-      if (f) { V.write('b-' + id, h); it.base = true; it.what = F.changes(f, F.bodyValues(b)).slice(0, 12).map(({ label, from, to }) => ({ label, from, to })); it.say = f.say; }
+      if (f) { V.write('b-' + id, h); it.base = true; it.what = F.changes(f, bv).slice(0, 12).map(({ label, from, to }) => ({ label, from, to })); }
     }
     queue.push(it);
     saveQueue();
-    ctx.on('queued', { n: queue.length, nav: isNav, title: it.title });
+    ctx.on('queued', { n: queue.length, nav: isNav, title: it.title, unsure: !!unsure });
     return id;
   }
 
@@ -216,10 +220,10 @@ function create(ctx) {
   function drop(id) { queue = queue.filter((i) => i.id !== id); V.del('c-' + id); V.del('b-' + id); }
   const get = (id) => queue.find((i) => i.id === id);
   /** Lista para a tela, sem o conteúdo bruto. */
-  const list = () => queue.map(({ id, st, at, title, what, say, error, conflicts, user, page, url }) => ({ id, st, at, title: title || 'Alteração no painel', what, say, error: error || '', conflicts: (conflicts || []).map(({ name, label, base, mine: m, now: n }) => ({ name, label, base, mine: m, now: n })), user: user ? user.name : '', page: page || url }));
+  const list = () => queue.map(({ id, st, at, title, name, what, error, conflicts, user, page, url }) => ({ id, st, at, title: title || 'Alteração no painel', name: name || '', what, error: error || '', conflicts: (conflicts || []).map(({ name, label, base, mine: m, now: n }) => ({ name, label, base, mine: m, now: n })), user: user ? user.name : '', page: page || url }));
 
   return {
-    isOnline: () => online, needLogin: () => needLogin, who: () => who, list, pending: () => queue.length, stuck: () => queue.filter((i) => i.st !== 'wait').length,
+    isOnline: () => online, pages: () => pages, busy: () => busy, needLogin: () => needLogin, who: () => who, list, pending: () => queue.length, stuck: () => queue.filter((i) => i.st !== 'wait').length,
     info: () => ({ at: data.at, pages: Object.keys(index).filter(panel).length, bytes: Object.values(index).reduce((n, e) => n + (e.n || 0), 0), counts: Object.fromEntries(Object.entries(data.data).map(([k, v]) => [k, v.length])) }),
     seen, keep, refresh, check, failed, sync, add, answer, session, lost: () => setOnline(false),
     /** Escolha de quem viu o conflito: { campo: 'mine' | 'now' } */

@@ -1,6 +1,7 @@
-# Compila os dois aplicativos para Windows e Mac e publica a versão nas Releases do GitHub.
-#   Gestor da loja      package.json                      latest.yml (os aplicativos 2.x se atualizam por ele)
-#   Acendia Impressão   impressao/electron-builder.json   impressao.yml
+# Compila os aplicativos para Windows e Mac e publica a versão nas Releases do GitHub.
+#   Feliz Cristais Gestão   package.json                      latest.yml (os aplicativos 2.x se atualizam por ele)
+#   Gestor da loja          gestor/electron-builder.json      gestor.yml (o mesmo programa, para as outras lojas)
+#   Acendia Impressão       impressao/electron-builder.json   impressao.yml
 # Para lançar uma versão nova: mude "version" no package.json, faça commit e crie a tag com o mesmo número (ex.: v3.0.1).
 # Os aplicativos instalados nas lojas encontram a versão nova sozinhos.
 name: Compilar e publicar
@@ -23,7 +24,7 @@ jobs:
           node-version: 22
       - run: npm test
 
-  # A versão é criada uma vez só, antes: os quatro instaladores entram nela sem disputar
+  # A versão é criada uma vez só, antes: os instaladores entram nela sem disputar
   versao:
     needs: testes
     if: startsWith(github.ref, 'refs/tags/v')
@@ -41,7 +42,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-        app: ['', '--config impressao/electron-builder.json']
+        app: ['', '--config gestor/electron-builder.json', '--config impressao/electron-builder.json']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

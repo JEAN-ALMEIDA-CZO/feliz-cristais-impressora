@@ -1,18 +1,19 @@
 {
   "name": "feliz-cristais-gestao",
   "productName": "Feliz Cristais Gestão",
-  "version": "2.4.4",
-  "description": "Painel da loja Feliz Cristais no computador: avisos de pedidos e atendimento na hora, contador de pendências e impressão automática dos pedidos (Windows e Mac).",
+  "version": "3.0.0",
+  "description": "Painel da loja Feliz Cristais no computador: funciona sem internet, imprime os pedidos, avisa na hora e guarda uma cópia da loja (Windows e Mac).",
   "main": "src/main.js",
   "author": "Feliz Cristais",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
-    "start": "electron .",
+    "start": "electron src/main.js",
     "impressao": "electron impressao/main.js",
     "test": "node --test --test-timeout=14000 --test-force-exit tests/*.test.js",
     "dist": "electron-builder --publish never",
-    "dist:impressao": "electron-builder --config impressao/electron-builder.json --publish never"
+    "dist:impressao": "electron-builder --config impressao/electron-builder.json --publish never",
+    "dist:gestor": "electron-builder --config gestor/electron-builder.json --publish never"
   },
   "dependencies": {
     "electron-updater": "6.3.9"
@@ -31,6 +32,18 @@
     },
     "files": [
       "src/**/*",
+      "!src/about.html",
+      "!src/about.js",
+      "!src/about-preload.js",
+      "!src/settings.html",
+      "!src/settings.js",
+      "!src/splash.html",
+      "!src/splash.js",
+      "!src/update.html",
+      "!src/update.js",
+      "!src/update-preload.js",
+      "!src/offline.html",
+      "shared/**/*",
       "package.json"
     ],
     "publish": [
@@ -87,7 +100,8 @@
       "artifactName": "Feliz-Cristais-Gestao-Mac.${ext}",
       "extendInfo": {
         "LSUIElement": false,
-        "NSMicrophoneUsageDescription": "O app usa o microfone para gravar mensagens de voz no atendimento aos clientes."
+        "NSMicrophoneUsageDescription": "O app usa o microfone para gravar mensagens de voz no atendimento aos clientes.",
+        "NSLocalNetworkUsageDescription": "Para achar a impressora de cupom na rede da loja."
       }
     },
     "dmg": {
@@ -103,6 +117,21 @@
     ],
     "releaseInfo": {
       "releaseNotesFile": "build/release-notes.md"
-    }
+    },
+    "asarUnpack": [
+      "shared/win-spool.ps1"
+    ],
+    "protocols": [
+      {
+        "name": "Gestor da loja",
+        "schemes": [
+          "gestor-loja"
+        ]
+      }
+    ]
+  },
+  "gestor": {
+    "id": "br.com.felizcristais.impressora",
+    "dir": "Feliz Cristais Impressora"
   }
 }

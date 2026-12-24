@@ -1,19 +1,9 @@
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
-
-// Ponte segura entre a janela de configurações e o aplicativo
-contextBridge.exposeInMainWorld('fc', {
-  get: () => ipcRenderer.invoke('get'),
-  printers: () => ipcRenderer.invoke('printers'),
-  save: (c) => ipcRenderer.invoke('save', c),
-  test: () => ipcRenderer.invoke('test'),
-  importFile: (file) => ipcRenderer.invoke('import', file),
-  pathFor: (file) => webUtils.getPathForFile(file),
-  update: () => ipcRenderer.invoke('update'),
-  panel: () => ipcRenderer.invoke('panel'),
-  about: () => ipcRenderer.invoke('about:show'),
-  close: () => ipcRenderer.invoke('settings:close'),
-  open: (url) => ipcRenderer.invoke('open', url),
-  on: (channel, fn) => {
-    if (['state', 'log', 'config'].includes(channel)) ipcRenderer.on(channel, (_e, data) => fn(data));
-  },
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+const CALLS = ['get', 'enter', 'show', 'open', 'look', 'nav', 'sync', 'resolve', 'retry', 'discard', 'item', 'copyDir', 'copySet', 'copyNow', 'copyShow', 'copyOff', 'copyOpen', 'leave', 'forgetLink', 'dev', 'restart', 'pause', 'option', 'rename',
+  'scan', 'probe', 'add', 'edit', 'adjust', 'remove', 'test', 'sheet', 'openDrawer', 'again', 'cancel', 'preview'];
+const EVENTS = ['state', 'found', 'sound', 'nav'];
+contextBridge.exposeInMainWorld('acendia', {
+  ...Object.fromEntries(CALLS.map((c) => [c, (a) => ipcRenderer.invoke('ai:' + c, a)])),
+  on: (ev, fn) => { if (EVENTS.includes(ev)) ipcRenderer.on(ev, (_e, d) => fn(d)); },
 });

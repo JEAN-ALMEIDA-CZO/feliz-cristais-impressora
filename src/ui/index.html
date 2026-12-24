@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: http: data:; frame-src 'self'">
+<title>Gestor da loja</title>
+<link rel="stylesheet" href="../../shared/ui/kit.css">
+<link rel="stylesheet" href="gestor.css">
+</head>
+<body data-view="wait">
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+  <symbol id="flame" viewBox="0 0 100 100"><circle cx="50" cy="50" r="34" fill="var(--loja)"/><path d="M34 51l11 11 21-24" fill="none" stroke="var(--tinta)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</defs></svg>
+
+<template id="t-printer">
+  <svg class="pr" viewBox="0 0 320 268" role="img">
+    <defs><clipPath id="CUT"><path d="M0-160H320V146H0z"/></clipPath></defs>
+    <path class="pr-top" d="M18 232h284"/>
+    <g class="pr-cord"><path class="pr-wire" d="M252 212c24 0 24 20 44 20h20"/><g class="pr-plug"><path d="M284 224h14a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4h-14z"/><path d="M302 229h7M302 235h7"/></g></g>
+    <g class="pr-roll"><circle cx="160" cy="124" r="27"/><circle class="pr-core" cx="160" cy="124" r="9"/></g>
+    <g class="pr-lid"><path d="M84 146l8-36a9 9 0 0 1 9-7h118a9 9 0 0 1 9 7l8 36z"/><path class="pr-shine" d="M110 114h100"/><rect class="pr-win" x="118" y="122" width="84" height="12" rx="3"/></g>
+    <g clip-path="url(#CUT)"><g class="pr-paper"><path class="pr-sheet" d="M99 246V24l7.6 7 7.7-7 7.6 7 7.7-7 7.6 7 7.7-7 7.6 7 7.7-7 7.6 7 7.7-7 7.6 7 7.7-7 7.6 7 7.7-7 6.7 7V246z"/><path class="pr-ink" d="M136 48h48M114 63h92M114 77h52M186 77h20M114 91h60M188 91h18M114 105h40M180 105h26M114 121h92"/></g></g>
+    <path class="pr-body" d="M72 152a8 8 0 0 1 8-8h160a8 8 0 0 1 8 8l6 72a8 8 0 0 1-8 8H74a8 8 0 0 1-8-8z"/><path class="pr-slot" d="M88 144h144v5H88z"/><path class="pr-face" d="M70 184h180l3 40a5 5 0 0 1-5 5H72a5 5 0 0 1-5-5z"/>
+    <path class="pr-line" d="M92 166h34"/><rect class="pr-led" x="196" y="163" width="26" height="6" rx="3"/><circle class="pr-key" cx="234" cy="166" r="5"/>
+    <use href="#flame" x="147" y="192" width="26" height="26"/>
+  </svg>
+</template>
+
+<header class="bar">
+  <button class="bar__store" data-show="panel" title="Abrir o painel"><span class="bar__logo" data-logo></span><b data-store></b></button>
+  <span class="bar__nav" data-nav><button data-to="back" aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button data-to="reload" aria-label="Atualizar a tela" title="Atualizar (F5)"><svg viewBox="0 0 24 24"><path d="M19 8a8 8 0 1 0 1 6M20 4v5h-5"/></svg></button></span>
+  <span class="bar__fill"></span>
+  <button class="bar__chip" data-chip-print data-show="printers" hidden></button>
+  <button class="bar__chip" data-chip data-show="home" aria-live="polite"></button>
+  <button class="bar__more" data-to="menu" aria-label="Mais opções" title="Mais opções"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+</header>
+
+<nav class="sub" aria-label="Partes do aplicativo"><button class="sub__back" data-show="panel"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Painel</button><div class="tabs"><button data-go="home">Início</button><button data-go="queue">Para enviar<i data-n hidden></i></button><button data-go="copy">Cópia</button><button data-go="printers">Impressora</button><button data-go="options">Ajustes</button></div></nav>
+
+<main>
+  <section class="view load" data-v="load"><div class="load__logo" data-loadlogo></div><p>Abrindo o painel</p><span class="load__line"></span></section>
+  <section class="view enter" data-v="enter"><div class="scene" data-scene="enter"></div><div class="setup__box" data-enter></div></section>
+  <section class="view ghome" data-v="home"><div class="stage" data-hstage><div class="stage__art"><div class="scene" data-scene="home"></div></div><div class="stage__say" data-hsay aria-live="polite"></div></div><div class="gside" data-gside></div></section>
+  <section class="view queue" data-v="queue"><div class="head"><div><h1>Para enviar</h1><p>O que foi salvo sem internet e ainda não chegou à loja.</p></div><button class="btn alt" data-do="syncNow" data-syncbtn>Enviar agora</button></div><div class="qlist" data-qlist></div></section>
+  <section class="view copy" data-v="copy"><div data-copy></div></section>
+  <section class="view gprint" data-v="printers"><div class="head"><div><h1>Impressora</h1><p>Pedidos, notas e comandas saem aqui sozinhos.</p></div><button class="btn" data-do="new" data-addp>Adicionar impressora</button></div><div class="gprint__g"><div class="plist" data-plist></div><div class="side" data-pside><div class="side__h"><h2>Cupons</h2><button class="link" data-do="flip" data-flip></button></div><div class="jobs" data-jobs></div></div></div></section>
+  <section class="view options" data-v="options"><div class="head"><div><h1>Ajustes</h1></div></div><div class="opts" data-opts></div></section>
+  <section class="view setup" data-v="setup"><div class="setup__art"><div data-art="setup"></div><ol class="steps" data-steps></ol></div><div class="setup__box" data-setup></div></section>
+</main>
+<dialog class="dlg" data-dlg aria-labelledby="dlg-t"></dialog>
+<div class="toast" data-toast role="status"></div>
+<script src="../../shared/ui/kit.js"></script>
+<script src="gestor.js"></script>
+</body>
+</html>

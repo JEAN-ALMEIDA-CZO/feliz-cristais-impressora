@@ -70,7 +70,8 @@ function keepList(dates) {
   return out;
 }
 const list = (dir) => { try { return fs.readdirSync(dir).map((f) => /^loja-(\d{4}-\d\d-\d\d)\.acendia$/.exec(f)).filter(Boolean).map((m) => ({ file: path.join(dir, m[0]), day: m[1], size: fs.statSync(path.join(dir, m[0])).size })).sort((a, b) => (a.day < b.day ? 1 : -1)); } catch (e) { return []; } };
-const blobName = (f) => crypto.createHash('sha256').update(f.join('|')).digest('hex').slice(0, 40);
+/** O nome leva o sal da senha: quem troca a senha ganha fotos novas, trancadas com a nova. */
+const blobName = (f, salt) => crypto.createHash('sha256').update(salt + '|' + f.join('|')).digest('hex').slice(0, 40);
 
 /**
  * Faz a cópia de hoje. o: { dir, key, base, fetch(url, init), on(etapa, feito, total), extra } → { day, tables, rows, files, bytes, checked }
@@ -90,7 +91,7 @@ async function run({ dir, key, base, fetch, on = () => {}, extra = null, day = s
   fs.mkdirSync(bdir, { recursive: true });
   // fotos primeiro: a cópia do dia só fecha com os arquivos que ela cita já guardados
   let n = 0, missing = 0, bytes = 0;
-  const files = [], need = (m.files || []).map((f) => ({ f, b: blobName(f) }));
+  const files = [], need = (m.files || []).map((f) => ({ f, b: blobName(f, key.salt) }));
   for (const { f, b } of need) {
     const at = path.join(bdir, b);
     if (!fs.existsSync(at)) {

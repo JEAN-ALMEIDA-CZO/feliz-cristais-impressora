@@ -21,7 +21,7 @@ const rows = [{ t: 'row', l: '2x Xis salada', r: 'R$ 58,00', b: 1 }, { t: 'row',
     const w = await app.firstWindow();
     w.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
     w.on('pageerror', (e) => errs.push(String(e)));
-    await w.waitForSelector('.view.on');
+    await w.waitForSelector('.view.on', { timeout: 9000 });
     return [app, w];
   };
   let [app, w] = await open();
