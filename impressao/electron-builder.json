@@ -1,0 +1,16 @@
+{
+  "appId": "br.com.acendia.impressao",
+  "productName": "Acendia Impressão",
+  "copyright": "Acendia",
+  "extraMetadata": { "name": "acendia-impressao", "productName": "Acendia Impressão", "description": "Imprime os pedidos, notas e comandas da loja na impressora de cupom.", "main": "impressao/main.js", "author": "Acendia" },
+  "directories": { "buildResources": "impressao/build", "output": "dist-impressao" },
+  "files": ["impressao/**/*", "!impressao/build", "!impressao/electron-builder.json", "shared/**/*", "package.json"],
+  "asarUnpack": ["shared/win-spool.ps1"],
+  "protocols": [{ "name": "Acendia Impressão", "schemes": ["acendia-impressao"] }],
+  "publish": [{ "provider": "github", "owner": "JEAN-ALMEIDA-CZO", "repo": "feliz-cristais-impressora", "releaseType": "release", "channel": "impressao" }],
+  "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "impressao/build/icon.png", "artifactName": "Acendia-Impressao-Setup.${ext}" },
+  "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": true, "createStartMenuShortcut": true, "shortcutName": "Acendia Impressão", "runAfterFinish": true, "language": "1046" },
+  "mac": { "target": [{ "target": "dmg", "arch": ["universal"] }, { "target": "zip", "arch": ["universal"] }], "icon": "impressao/build/icon.png", "category": "public.app-category.business", "artifactName": "Acendia-Impressao-Mac.${ext}", "extendInfo": { "NSLocalNetworkUsageDescription": "Para achar a impressora de cupom na rede da loja." } },
+  "dmg": { "title": "Acendia Impressão" },
+  "releaseInfo": { "releaseNotesFile": "build/release-notes.md" }
+}

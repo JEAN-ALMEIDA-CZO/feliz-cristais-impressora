@@ -37,10 +37,10 @@ class Engine extends EventEmitter {
   /* ---------------------------------------------------------------- loja */
   kick(ms = 150) { clearTimeout(this.timer); if (!this.stopped) this.timer = setTimeout(() => this.sync(), ms); }
   async sync() {
-    if (this.syncing) { this.again = true; return; }
+    if (this.syncing) { this.soon = true; return; }
     if (this.stopped || !this.client.site || !this.client.key) return;
     this.syncing = true;
-    this.again = false;
+    this.soon = false;
     let wait = 5000;
     const untold = this.spool.untold(), open = this.spool.waiting().filter((j) => !j.id.startsWith('local-'));
     const roles = [...new Set(this.printers.flatMap((p) => p.roles))];
@@ -62,7 +62,7 @@ class Engine extends EventEmitter {
       this.fails = 0;
       if (n) this.emit('jobs', n);
       if (n || was !== true || untold.length || (r.drop || []).length) this.emit('change');
-      if (untold.length && this.spool.untold().length) this.again = true;
+      if (untold.length && this.spool.untold().length) this.soon = true;
     } catch (e) {
       this.fails = (this.fails || 0) + 1;
       wait = e.code === 'key' ? 60000 : Math.min(30000, 3000 * this.fails);
@@ -71,7 +71,7 @@ class Engine extends EventEmitter {
       if (was !== false || msg !== e.message) this.emit('change');
     } finally { this.syncing = false; }
     this.work();
-    this.kick(this.again ? 200 : wait);
+    this.kick(this.soon ? 200 : wait);
   }
   /** Uma conversa de cada vez com cada impressora: a maioria só aceita uma conexão. */
   lock(p, fn) {

@@ -9,8 +9,10 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "impressao": "electron impressao/main.js",
+    "test": "node --test --test-timeout=14000 --test-force-exit tests/*.test.js",
     "dist": "electron-builder --publish never",
-    "release": "electron-builder --publish always"
+    "dist:impressao": "electron-builder --config impressao/electron-builder.json --publish never"
   },
   "dependencies": {
     "electron-updater": "6.3.9"

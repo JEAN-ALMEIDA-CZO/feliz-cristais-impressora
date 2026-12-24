@@ -22,8 +22,9 @@ class StoreClient {
     let d = null;
     try { d = JSON.parse(await r.text()); } catch (e) { /* página de manutenção ou endereço errado */ }
     if (r.status === 401) throw Object.assign(new Error('A loja não reconhece mais este computador. Ligue de novo com um código.'), { code: 'key' });
+    if (r.status === 429) throw Object.assign(new Error('Muitas tentativas seguidas. Espere alguns minutos.'), { code: 'many' });
     if (!d) throw Object.assign(new Error(r.status === 404 ? 'Não achei a loja neste endereço.' : 'A loja está fora do ar ou em manutenção.'), { code: r.status === 404 ? 'site' : 'down' });
-    if (!r.ok || d.ok === false) throw Object.assign(new Error(d.error || 'A loja recusou o pedido.'), { code: r.status === 403 ? 'code' : r.status === 429 ? 'many' : 'down' });
+    if (!r.ok || d.ok === false) throw Object.assign(new Error(d.error || 'A loja recusou o pedido.'), { code: r.status === 403 ? 'code' : 'down' });
     return d;
   }
   pair(code, station) { return this.call('pair', { body: { code: String(code).replace(/\D/g, ''), station } }); }

@@ -2,11 +2,11 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { criar } = require('./impressora');
+const loja = require('./loja');
 const { Engine } = require('../shared/engine');
 const { Spool } = require('../shared/spool');
 const { cleanSite } = require('../shared/store-client');
@@ -15,27 +15,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { if (f()) return true; await sleep(20); } return false; };
 const doc = (t, o = {}) => ({ v: 1, kind: 'pedido', title: t, code: t, drawer: false, blocks: [{ t: 'text', v: t, b: 1, s: 3, a: 'c' }, { t: 'hr' }, { t: 'row', l: 'Total', r: 'R$ 10,00' }], ...o });
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'fila-'));
-/** Loja de mentira: segue as regras do print_api.php (reserva por estação, done, hold, drop). */
-function loja() {
-  const me = { jobs: [], calls: [], down: false };
-  const srv = http.createServer((q, r) => {
-    let b = '';
-    q.on('data', (d) => { b += d; }).on('end', () => {
-      if (me.down) { r.writeHead(503); return r.end('manutenção'); }
-      if (q.headers['x-print-key'] !== 'k') { r.writeHead(401); return r.end('{"ok":false}'); }
-      const d = JSON.parse(b);
-      me.calls.push(d);
-      for (const id of d.done || []) { const j = me.jobs.find((x) => x.id === id); if (j) j.st = 'impresso'; }
-      for (const [id, w] of Object.entries(d.fail || {})) { const j = me.jobs.find((x) => x.id === +id); if (j) { j.st = 'erro'; j.why = w; } }
-      const drop = Object.keys(d.hold || {}).map(Number).filter((id) => !me.jobs.some((x) => x.id === id && x.st === 'imprimindo'));
-      for (const [id, w] of Object.entries(d.hold || {})) { const j = me.jobs.find((x) => x.id === +id); if (j) j.why = w; }
-      const out = me.jobs.filter((x) => x.st === 'pendente' || x.resend).slice(0, d.max);
-      out.forEach((x) => { x.st = 'imprimindo'; x.resend = false; });
-      r.end(JSON.stringify({ ok: true, jobs: out.map((x) => ({ id: x.id, role: x.role || 'caixa', copies: 1, code: x.doc.code, doc: x.doc })), drop, every: 1 }));
-    });
-  });
-  return new Promise((ok) => srv.listen(0, '127.0.0.1', () => { me.site = 'http://127.0.0.1:' + srv.address().port; me.close = () => { srv.closeAllConnections(); srv.close(); }; me.put = (id, d, role) => me.jobs.push({ id, doc: d, role, st: 'pendente' }); ok(me); }));
-}
 function motor(l, printers, d = dir()) {
   const e = new Engine({ dir: d, app: 'impressao', version: '3.0.0', station: 'T', name: 'Teste', agent: 't', logo: async () => null, driver: async () => ({ confirmed: true }) });
   e.setup({ site: l.site, key: 'k', printers });
@@ -133,6 +112,17 @@ test('chave trocada na loja: avisa e não fica insistindo', async () => {
   e.setup({ site: l.site, key: 'errada', printers: [P(i)] });
   e.start();
   assert.ok(await until(() => e.net.code === 'key'));
+  e.stop(); i.close(); l.close();
+});
+
+test('imprimir de novo sai outra vez e não abre a gaveta', async () => {
+  const l = await loja(), i = await criar();
+  l.put(6, doc('Seis', { drawer: true }));
+  const e = motor(l, [P(i)]);
+  await until(() => l.jobs[0].st === 'impresso');
+  assert.equal(e.again('6'), true);
+  assert.ok(await until(() => i.papers.length === 2));
+  assert.equal(i.pulses, 1);
   e.stop(); i.close(); l.close();
 });
 

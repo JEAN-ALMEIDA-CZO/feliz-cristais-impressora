@@ -1,6 +1,8 @@
-# Compila o aplicativo para Windows e Mac e publica a versão nas Releases do GitHub.
-# Para lançar uma versão nova: mude "version" no package.json, faça commit e crie a tag (ex.: v1.0.1).
-# O aplicativo instalado nas lojas encontra a versão nova sozinho e se atualiza.
+# Compila os dois aplicativos para Windows e Mac e publica a versão nas Releases do GitHub.
+#   Gestor da loja      package.json                      latest.yml (os aplicativos 2.x se atualizam por ele)
+#   Acendia Impressão   impressao/electron-builder.json   impressao.yml
+# Para lançar uma versão nova: mude "version" no package.json, faça commit e crie a tag com o mesmo número (ex.: v3.0.1).
+# Os aplicativos instalados nas lojas encontram a versão nova sozinhos.
 name: Compilar e publicar
 
 on:
@@ -12,40 +14,50 @@ permissions:
   contents: write
 
 jobs:
+  testes:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+
+  # A versão é criada uma vez só, antes: os quatro instaladores entram nela sem disputar
+  versao:
+    needs: testes
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: gh release view "${{ github.ref_name }}" || gh release create "${{ github.ref_name }}" --title "${{ github.ref_name }}" --notes-file build/release-notes.md
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   build:
+    needs: [testes, versao]
+    if: always() && needs.testes.result == 'success' && needs.versao.result != 'failure'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            target: --win
-          - os: macos-latest
-            target: --mac
+        os: [windows-latest, macos-latest]
+        app: ['', '--config impressao/electron-builder.json']
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - name: Compilar e publicar
         # O Mac às vezes falha ao criar o .dmg (disco ocupado): tenta de novo antes de desistir
         shell: bash
-        run: npx electron-builder ${{ matrix.target }} --publish always || (sleep 30 && npx electron-builder ${{ matrix.target }} --publish always)
+        run: |
+          alvo=${{ matrix.os == 'windows-latest' && '--win' || '--mac' }}
+          publicar=${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+          npx electron-builder ${{ matrix.app }} $alvo --publish $publicar || (sleep 30 && npx electron-builder ${{ matrix.app }} $alvo --publish $publicar)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Sem certificado da Apple/Microsoft por enquanto (veja o README)
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-
-  # Changelog na página da versão (o app mostra na tela de atualização)
-  changelog:
-    needs: build
-    if: always() && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Publicar o changelog na versão
-        run: gh release edit "${{ github.ref_name }}" --notes-file build/release-notes.md
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

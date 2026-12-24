@@ -131,4 +131,28 @@ function render(doc, profile, o = {}) {
   return Buffer.concat(out);
 }
 
-module.exports = { PROFILES, PAGES, DOTS_MM, clean, encode, render, image, drawer, ask, readStatus, qrNative };
+/**
+ * Folha de ajuste para impressora de outra marca: sai uma vez só e a pessoa diz qual linha ficou certa.
+ * ACCENTS e WIDTHS estão na mesma ordem dos números impressos.
+ */
+const ACCENTS = [{ page: 'cp850', pageId: 2 }, { page: 'cp860', pageId: 3 }, { page: 'cp1252', pageId: 16 }, { page: 'cp858', pageId: 19 }, { page: 'cp850', pageId: 2, cn: true }, { page: 'cp860', pageId: 3, cn: true }, { page: 'cp1252', pageId: 16, cn: true }]
+  .map((x) => ({ cn: false, ...x }));
+const WIDTHS = [{ cols: 48, colsB: 64, dots: 576 }, { cols: 42, colsB: 56, dots: 504 }, { cols: 32, colsB: 42, dots: 384 }];
+function calibration() {
+  const out = [], put = (...a) => out.push(...a.map((x) => (Buffer.isBuffer(x) ? x : Buffer.from(x)))), line = (t) => put(Buffer.from(t, 'latin1'), [LF]);
+  const head = (t) => put([ESC, 0x45, 1], Buffer.from(t + '\n', 'latin1'), [ESC, 0x45, 0]);
+  put([ESC, 0x40]);
+  head('1. ACENTOS');
+  ACCENTS.forEach((a, i) => { put([ESC, 0x40]); if (a.cn) put([FS, 0x2e]); put([ESC, 0x74, a.pageId], Buffer.from(` ${i + 1}  `), encode('Pão, açaí, você, José', a.page), [LF]); });
+  put([ESC, 0x40], [LF]);
+  head('2. LARGURA');
+  WIDTHS.forEach((w, i) => { const l = String.fromCharCode(65 + i); line(l + '-'.repeat(w.cols - 2) + l); });
+  put([LF]);
+  head('3. QR CODE');
+  line(' O de cima e o 1, o de baixo e o 2.');
+  put([ESC, 0x61, 1], qrNative('https://acendia.com.br/', 4), [LF], image(bmp.qrBitmap('https://acendia.com.br/', 18, DOTS_MM, 384), 'gsv0'), [ESC, 0x61, 0], [LF]);
+  put([GS, 0x56, 66, 0]);
+  return Buffer.concat(out);
+}
+
+module.exports = { PROFILES, PAGES, ACCENTS, WIDTHS, calibration, DOTS_MM, clean, encode, render, image, drawer, ask, readStatus, qrNative };
