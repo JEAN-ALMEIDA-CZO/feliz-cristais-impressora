@@ -1,5 +1,9 @@
 # Changelog — Feliz Cristais Gestão
 
+## 3.0.2
+- Restaurante sem internet: o garçom recebe em Pix, débito e crédito no celular; dinheiro, ou cliente que prefere o balcão, vai para o caixa.
+- Conta dividida: o garçom recebe a parte de quem paga no Pix ou no cartão, e o caixa recebe só o que falta. A conta impressa mostra o que já foi pago.
+
 ## 3.0.1
 - Ícones novos nas telas do Acendia Impressão e do Gestor da loja, os mesmos do painel: chama na Acendia, símbolo do ramo na loja.
 - Ligar à loja: a cena mostra o endereço no letreiro e o código na tela enquanto você digita, e a tomada encaixa quando a loja aceita.

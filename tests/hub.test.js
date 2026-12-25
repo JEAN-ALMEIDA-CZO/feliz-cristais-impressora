@@ -208,6 +208,53 @@ test('quatro pessoas na mesma mesa: cada comanda com a sua conta, sem internet',
   assert.equal(m.hub.info().refused.length, 0);
   await m.hub.stop(false);
 });
+test('o garçom recebe Pix e cartão sem internet; dinheiro vai para o caixa', async () => {
+  const m = mundo(); m.st.cfg.wpay = 1;
+  await m.open(true); await wait(() => m.hub.info().menu); m.tab = await m.pair('1'); m.kds = await m.pair('2'); m.gar = await m.pair('3');
+  const [a, b, c] = [m.st.tables[1].c, ...m.st.tables.filter((t, n) => n !== 1 && !m.st.tabs.some((x) => x.tb === t.c)).map((t) => t.c)], [k1, k2, k3] = [C.uid(), C.uid(), C.uid()], go = (...e) => m.send(m.gar, 'garcom', ...e), get = async (k) => (await m.state(m.kds, 'tela')).tabs.find((x) => x.k === k);
+  const dona = (t, x) => m.hub.panel(new URL('https://loja.test/mesa_api?op=ev&como=equipe'), 'POST', { eventos: [{ ref: C.uid(), at: sec(), t, ...x }] }, { id: 5, name: 'Dona' });
+  const said = (r) => JSON.parse(r.body.toString()).res[0];
+  m.up = false;
+  for (const [t, k] of [[b, k1], [a, k2], [c, k3]]) assert.ok((await go({ t: 'abrir', m: t, people: 2, u: k }, { t: 'pedir', k, round: C.uid(), who: '', items: [line('Hambúrguer duplo', 2)] })).every((r) => r.ok));
+  const sum = C.round2(item('Hambúrguer duplo').p * 2 + line('Hambúrguer duplo').o.reduce((s, [i]) => s + item('Hambúrguer duplo').o.flatMap((g) => g.l).find((o) => o.i === i).p * 2, 0)), all = C.round2(sum + C.round2(sum * 0.1)), half = C.round2(all / 2);
+  // a conta inteira no débito, no celular dele
+  assert.match((await go({ t: 'fechar', k: k1, fee: 10, off: 0, pays: [{ m: 'dinheiro', v: all }] }))[0].error, /Dinheiro é no caixa/);
+  assert.match((await go({ t: 'fechar', k: k1, fee: 10, off: 5, pays: [{ m: 'pix', v: all }] }))[0].error, /Desconto é no caixa/);
+  assert.match((await go({ t: 'fechar', k: k1, fee: 10, off: 0, pays: [{ m: 'pix', v: half }] }))[0].error, /não fecham/);
+  assert.ok((await go({ t: 'fechar', k: k1, fee: 10, off: 0, pays: [{ m: 'debito', v: all, c: 'NSU1' }] }))[0].ok);
+  // metade no Pix e o resto em dinheiro, no caixa
+  assert.match((await go({ t: 'caixa', k: k2, pays: [{ m: 'pix', v: all }] }))[0].error, /passa do que falta/);
+  assert.match((await go({ t: 'caixa', k: k2, pays: [{ m: 'dinheiro', v: half }] }))[0].error, /Dinheiro é no caixa/);
+  assert.ok((await go({ t: 'caixa', k: k2, fee: 10, pays: [{ m: 'pix', v: half, c: 'E1' }] }))[0].ok);
+  let t = await get(k2);
+  assert.ok(t.cx && t.cx.w === 'Rafa' && C.paid(t) === half, JSON.stringify(t));
+  const tb = (await m.state(m.tab, 'tablet')); // o tablet da mesa mostra o que já foi pago
+  assert.ok(tb.cx === 1 && tb.pg === half, JSON.stringify([tb.cx, tb.pg]));
+  assert.ok(said(dona('conta', {})).ok === 0);
+  assert.equal(JSON.parse(m.hub.panel(new URL('https://loja.test/mesa_api?op=conta&como=equipe'), 'POST', { k: k2 }, { id: 5, name: 'Dona' }).body).ok, 1);
+  assert.match(JSON.stringify(m.prints.at(-1)), /Já pago.*Falta/);
+  assert.match((await go({ t: 'caixa', k: k2, tira: t.pd[0].u }))[0].error, /Só quem cuida do caixa/);
+  assert.match(said(dona('fechar', { k: k2, fee: 10, off: 0, pays: [{ m: 'dinheiro', v: all }] })).error, /não fecham/);
+  assert.match(said(dona('soltar', { k: k2 })).error, /já tem/);
+  assert.ok(said(dona('fechar', { k: k2, fee: 10, off: 0, pays: [{ m: 'dinheiro', v: C.round2(all - half), r: 500 }] })).ok);
+  // mandou, trouxe de volta, mandou de novo e um pedido novo tira do caixa
+  assert.ok((await go({ t: 'caixa', k: k3 }))[0].ok); assert.ok((await get(k3)).cx);
+  assert.ok((await go({ t: 'caixa', k: k3, back: 1 }))[0].ok); assert.ok(!(await get(k3)).cx);
+  assert.ok((await go({ t: 'caixa', k: k3 }, { t: 'pedir', k: k3, round: C.uid(), who: '', items: [line('Pudim')] })).every((r) => r.ok)); assert.ok(!(await get(k3)).cx);
+  m.up = true;
+  assert.ok(await m.hub.settle());
+  assert.deepEqual(m.got.filter((e) => ['fechar', 'caixa'].includes(e.t)).map((e) => [e.t, e.de[0], (e.pays || []).map((p) => p.m + p.v).join('+')]), [['fechar', 'd', 'debito' + all], ['caixa', 'd', 'pix' + half], ['fechar', 'u', 'dinheiro' + C.round2(all - half)], ['caixa', 'd', ''], ['caixa', 'd', ''], ['caixa', 'd', '']]);
+  assert.equal(m.hub.info().refused.length, 0);
+  // celular sem usuário: só manda para o caixa
+  const k4 = C.uid();
+  m.st.devs.find((d) => d.k === 'garcom').lv = 0;
+  m.hub.nudge(); await wait(() => false, 300);
+  m.up = false;
+  assert.ok((await go({ t: 'abrir', m: b, people: 1, u: k4 }, { t: 'pedir', k: k4, round: C.uid(), who: '', items: [line('Pudim')] }, { t: 'caixa', k: k4 })).every((r) => r.ok));
+  assert.match((await go({ t: 'caixa', k: k4, pays: [{ m: 'pix', v: 1 }] }))[0].error, /não recebe contas/);
+  assert.match((await go({ t: 'fechar', k: k4, fee: 0, off: 0, pays: [{ m: 'pix', v: 1 }] }))[0].error, /não recebe contas/);
+  await m.hub.stop(false);
+});
 test('Wi-Fi com página de login não é internet', async () => {
   const m = await salao(), real = m.fetch;
   m.fetch = async () => new Response('<html>Entre na rede</html>', { status: 200, headers: { 'content-type': 'text/html' } });

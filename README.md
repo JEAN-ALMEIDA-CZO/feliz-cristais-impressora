@@ -74,5 +74,5 @@ Testes com janela, contra uma loja local: `tests/e2e-gestor.js`, `tests/e2e-rest
 ## Lançar uma versão nova
 
 1. Mude `version` no `package.json` e escreva as novidades em `build/release-notes.md`.
-2. Faça commit e crie a tag com o mesmo número: `git tag v3.0.1 && git push --follow-tags`.
+2. Faça commit e crie a tag com o mesmo número: `git tag v3.0.2 && git push --follow-tags`.
 3. O GitHub Actions testa, compila os três e publica em Releases. **Os aplicativos instalados nas lojas se atualizam sozinhos.**

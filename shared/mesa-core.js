@@ -152,6 +152,9 @@
   /** Quanto a comanda dá com o serviço. */
   const feeOf = (s, t) => t.fee != null ? t.fee : (s.cfg && s.cfg.fee) || 0;
   const due = (s, t) => round2((t.tt || 0) * (1 + feeOf(s, t) / 100));
+  /** O que já entrou antes de a conta fechar (o garçom recebeu a parte de alguém) e o que falta. */
+  const paid = t => round2((t.pd || []).reduce((a, p) => a + p.v, 0));
+  const left = (s, t) => Math.max(0, round2(due(s, t) - paid(t)));
 
   /** Duas contas viram uma: tudo o que era de a passa para b. O nome de cada um fica nos itens, para dividir por pessoa. */
   function merge(s, a, b) {
@@ -161,6 +164,8 @@
     for (const c of s.calls) if (c.k === a.k) c.k = b.k;
     b.tt = round2((b.tt || 0) + (a.tt || 0)); b.pp = (b.pp || 0) + (a.pp || 0); delete b.sp;
     if (a.x) b.x = (b.x || []).concat(a.x);
+    if (a.pd) b.pd = (b.pd || []).concat(a.pd);
+    if (a.cx && !b.cx) b.cx = a.cx;
     s.tabs = s.tabs.filter(t => t !== a);
   }
 
@@ -198,6 +203,7 @@
       case 'aceitar': {
         const g = s.items.find(i => i.r === ev.r && i.s === 'confirmar'), t = g && s.tabs.find(x => x.k === g.k);
         for (const i of s.items) if (g && i.k === g.k && i.r === ev.r && i.s === 'confirmar') { if (t) t.tt = round2((t.tt || 0) + i.p * i.q); i.s = i.t === 'depois' ? 'espera' : 'fila'; i.f = i.t === 'depois' ? 0 : at; }
+        if (t) delete t.cx;
         break;
       }
       case 'recusar': s.items = s.items.filter(i => i.r !== ev.r || i.s !== 'confirmar'); break;
@@ -238,6 +244,15 @@
       case 'renomear': if (tab) { const tb = s.tables.find(t => t.c === tab.tb); if (!tabsAt(s, tab.tb).some(t => t !== tab && lower(t.ps) === lower(ev.n))) { tab.ps = ev.n || ''; tab.n = label(tb ? tb.n : '', tab.ps) || tab.n; } if (ev.people != null) tab.pp = ev.people; } break;
       case 'garcom': if (tab) tab.wt = ev.w || 0; break;
       case 'servico': if (tab) tab.fee = ev.fee; break;
+      case 'caixa': if (tab) { // vai para o caixa (com o que o garçom já recebeu), volta para a mesa ou desfaz um recebimento
+        if (ev.back) { delete tab.cx; break; }
+        if (ev.tira) { tab.pd = (tab.pd || []).filter(p => p.u !== ev.tira); break; }
+        if (ev.fee != null) tab.fee = ev.fee;
+        if (ev.pays && ev.pays.length) tab.pd = (tab.pd || []).concat(ev.pays.map(p => ({ u: p.u, m: p.m, v: p.v, w: ev.w || '' })));
+        tab.cx = { at, w: ev.w || '' };
+        const lone = tabsAt(s, tab.tb).length < 2;
+        s.calls = s.calls.filter(c => c.y !== 'conta' || c.k !== tab.k && !(lone && tab.tb && c.c === tab.tb));
+      } break;
       case 'unir': if (tab) for (const k of ev.de || []) { const a = s.tabs.find(t => t.k === k && t !== tab); if (a) merge(s, a, tab); } if (tab && tab.tb && tab.ps && tabsAt(s, tab.tb).length === 1) { const tb = s.tables.find(t => t.c === tab.tb); tab.ps = ''; tab.n = tb ? tb.n : tab.n; } break;
       case 'passar': {
         const to = s.tabs.find(t => t.k === ev.to), of = ev.of || {};
@@ -260,7 +275,7 @@
         const m = l._ || {}; // o que a tela já sabe do item: nome, preço, praça e tempo
         s.items.push({ u: l.u, k: ev.k, r: ev.round, i: l.i, n: m.n || '', q: l.q || 1, p: m.p || 0, s: (l.t || m.t) === 'depois' ? 'espera' : 'fila', st: m.st || '', t: l.t || m.t || 'junto', m: m.m || 10, c: at, f: (l.t || m.t) === 'depois' ? 0 : at, b: 0, y: 0, d: 0,
           ...(m.o ? { o: m.o } : {}), ...(l.n ? { nt: l.n } : {}), ...(l.al ? { al: l.al } : {}), ...(l.w ? { w: l.w } : {}), ...(l.l ? { l: 1 } : {}), new: 1 });
-        if (tab) tab.tt = round2((tab.tt || 0) + (m.p || 0) * (l.q || 1));
+        if (tab) { tab.tt = round2((tab.tt || 0) + (m.p || 0) * (l.q || 1)); if (!ev.keep) delete tab.cx; } // pediu mais: a conta volta do caixa
       } break;
     }
     return s;
@@ -306,5 +321,5 @@
   const money = v => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-  return { uid, plan, untouched, level, queue, tickets, sums, same, hands, expo, split, label, tabsAt, next, feeOf, due, apply, Queue, ago, clock, money, esc, round2 };
+  return { uid, plan, untouched, level, queue, tickets, sums, same, hands, expo, split, label, tabsAt, next, feeOf, due, paid, left, apply, Queue, ago, clock, money, esc, round2 };
 });

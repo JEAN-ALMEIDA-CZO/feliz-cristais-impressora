@@ -21,10 +21,12 @@ const DOWN = [502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530];
 const CAN = {
   abrir: ['equipe', 'tablet'], pedir: ['equipe', 'tablet'], aceitar: ['equipe'], recusar: ['equipe'], liberar: ['equipe', 'tablet', 'tela'], vi: ['equipe', 'tela'], iniciar: ['equipe', 'tela'], pronto: ['equipe', 'tela'], entregar: ['equipe', 'tela'],
   desfazer: ['equipe', 'tela'], cancelar: ['equipe', 'tablet'], chamar: ['tablet'], atender: ['equipe'], desistir: ['tablet'], acabou: ['equipe', 'tela'], pessoas: ['equipe', 'tablet'], dividir: ['equipe', 'tablet'], mudar: ['equipe'], juntar: ['equipe'], separar: ['equipe'],
-  fechar: ['equipe'], soltar: ['equipe'], renomear: ['equipe'], passar: ['equipe'], unir: ['equipe'], garcom: ['equipe'], servico: ['equipe'],
+  fechar: ['equipe'], caixa: ['equipe'], soltar: ['equipe'], renomear: ['equipe'], passar: ['equipe'], unir: ['equipe'], garcom: ['equipe'], servico: ['equipe'],
 };
 /** Se a loja não aceitar um destes, a pessoa precisa saber. Os outros são passos que o andamento da mesa já resolveu. */
-const TELL = ['abrir', 'pedir', 'aceitar', 'cancelar', 'mudar', 'juntar', 'fechar', 'soltar', 'passar', 'unir'];
+const TELL = ['abrir', 'pedir', 'aceitar', 'cancelar', 'mudar', 'juntar', 'fechar', 'caixa', 'soltar', 'passar', 'unir'];
+/** O garçom recebe Pix e cartão; dinheiro só entra pela gaveta. Igual a MESA_WAITER_PAYS, em includes/mesa_receber.php. */
+const CARD = ['pix', 'debito', 'credito'];
 const API = /(^|\/)mesa_api(\.php)?$/, PAGE = /(^|\/)(mesa|(dashboard|admin)\/(cozinha|salao))(\.php)?$/, FONT = /(^|\/)fontes(\.php)?\?f=[a-f0-9]+(&v=\d+)?$/, FILE = /\.(css|js|woff2?|webp|png|jpe?g|svg|gif|ico|avif)$/i;
 const money = (v) => C.money(v).replace(/\u00a0/g, ' ');
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -258,6 +260,14 @@ function create(ctx) {
     const t = a.kind === 'equipe' && ['agora', 'junto', 'depois'].includes(l.t) ? l.t : i.t;
     return { u: uidOk(l.u) ? l.u : C.uid(), i: i.i, g, q, o: (Array.isArray(l.o) ? l.o : []).slice(0, 60), n: text(l.n, 140), al: text(l.al, 120), l: l.l ? 1 : 0, w: text(l.w, 40), t: l.t ? t : '', p, _: { n: i.n + (v ? ' ' + v.n : ''), p, st: i.st, t, m: i.m, ...(o.length ? { o } : {}) } };
   }
+  /** 1: recebe de todo jeito e dá desconto. 2: o garçom, em Pix e cartão. 0: só manda para o caixa. Como mesa_pay_level() na loja. */
+  const level = (a) => (a.user ? 1 : a.kind === 'equipe' && live.cfg.wpay && a.lv !== 0 ? 2 : 0);
+  function paysIn(list, lv) {
+    const l = (Array.isArray(list) ? list : []).slice(0, 6).map((p) => ({ u: p && uidOk(p.u) ? p.u : C.uid(), m: text(p && p.m, 20), v: C.round2(num(p && p.v, 0, 1e6)), r: C.round2(num(p && p.r, 0, 1e6)), c: text(p && p.c, 120) }));
+    if (l.some((p) => !p.m)) throw new No('Escolha a forma de pagamento.');
+    if (lv !== 1 && l.some((p) => !CARD.includes(p.m))) throw new No('Dinheiro é no caixa. Mande a conta para lá.');
+    return l;
+  }
   /** Confere o toque e devolve [o que guardar, o que responder]. As mesmas recusas que a loja faria. */
   function check(a, e) {
     const t = e.t, items = (st) => { const u = (Array.isArray(e.u) ? e.u : []).filter(uidOk).slice(0, 80); if (!u.length) throw new No('Escolha o item.'); return live.items.filter((i) => u.includes(i.u) && st.includes(i.s) && (a.kind !== 'tablet' || (a.tab && i.k === a.tab.k))).map((i) => i.u); };
@@ -285,7 +295,7 @@ function create(ctx) {
         if (!l.length || l.length > 40) throw new No(l.length ? 'Mande até 40 itens por vez.' : 'Escolha pelo menos um item.');
         const round = uidOk(e.round) ? e.round : C.uid(), who = text(e.who, 40);
         const list = l.map((i) => line(a, i)).filter((i) => !have.has(i.u)).map((i) => ({ ...i, w: i.w || who }));
-        return [at(x, { round, who, items: list }), { round, wait: 0 }];
+        return [at(x, { round, who, items: list, ...(e.keep && a.user ? { keep: 1 } : {}) }), { round, wait: 0 }];
       }
       case 'aceitar': case 'recusar': if (!live.items.some((i) => i.r === e.r && i.s === 'confirmar')) throw new No('Este pedido já foi resolvido.'); return [{ t, r: e.r, ...(e.why ? { why: text(e.why, 80) } : {}) }];
       case 'liberar': return Array.isArray(e.u) && e.u.length ? move(['espera']) : [at(tab())];
@@ -332,15 +342,35 @@ function create(ctx) {
       }
       case 'juntar': { const m = table('m'), to = table('to'); return m === to ? [null] : [{ t, m, to }]; }
       case 'separar': return [{ t, m: text(e.m, 20) }];
-      case 'soltar': { const x = tab(); if (!a.user && bill(x).length) throw new No('A comanda tem itens. Só quem gerencia pedidos pode cancelar.'); return [at(x)]; }
+      case 'soltar': { const x = tab(); if (!a.user && bill(x).length) throw new No('A comanda tem itens. Só quem gerencia pedidos pode cancelar.'); if (C.paid(x)) throw new No('Esta conta já tem ' + money(C.paid(x)) + ' recebido. Receba o resto, ou desfaça esse recebimento antes de cancelar.'); return [at(x)]; }
       case 'fechar': {
-        const x = tab(), sum = total(x), off = C.round2(num(e.off, 0, 1e6)), fee = num(e.fee, 0, 20), due = C.round2(sum - off + C.round2((sum - off) * fee / 100));
-        if (!a.user) throw new No('O seu perfil não fecha contas. Peça para quem cuida do caixa.');
+        const x = tab(), lv = level(a), sum = total(x), off = C.round2(num(e.off, 0, 1e6)), fee = num(e.fee, 0, 20), left = C.round2(sum - off + C.round2((sum - off) * fee / 100) - C.paid(x));
+        if (!lv) throw new No('O seu perfil não recebe contas. Mande a conta para o caixa.');
         if (!sum) throw new No('A comanda está vazia.');
+        if (off && lv !== 1) throw new No('Desconto é no caixa. Mande a conta para lá.');
         if (off >= sum) throw new No('Confira o desconto.');
-        const pays = (Array.isArray(e.pays) ? e.pays : []).slice(0, 6).map((p) => ({ m: text(p && p.m, 20), v: C.round2(num(p && p.v, 0, 1e6)), r: C.round2(num(p && p.r, 0, 1e6)), c: text(p && p.c, 120) }));
-        if (!pays.length || pays.some((p) => !p.m) || Math.abs(pays.reduce((s, p) => s + p.v, 0) - due) > 0.011) throw new No('Os pagamentos não fecham ' + money(due) + '.');
+        const pays = paysIn(e.pays, lv);
+        if (!pays.length || Math.abs(pays.reduce((s, p) => s + p.v, 0) - left) > 0.011) throw new No('Os pagamentos não fecham ' + money(left) + '.');
         return [at(x, { fee, off, pays, n: x.n }), { local: 1 }];
+      }
+      case 'caixa': {
+        const x = tab(), w = text(a.name, 60).split(' ')[0];
+        if (e.back) return [at(x, { back: 1 })];
+        if (e.tira) {
+          if (level(a) !== 1) throw new No('Só quem cuida do caixa desfaz um recebimento.');
+          return [(x.pd || []).some((p) => p.u === e.tira) ? at(x, { tira: e.tira }) : null];
+        }
+        if (!bill(x).length) throw new No('Esta conta ainda não tem nada para receber.');
+        const fee = e.fee == null ? null : num(e.fee, 0, 20), pays = [];
+        if (Array.isArray(e.pays) && e.pays.length) {
+          if (!level(a)) throw new No('O seu perfil não recebe contas. Mande a conta inteira para o caixa.');
+          pays.push(...paysIn(e.pays, 2));
+          const no = pays.find((p) => !(p.v > 0)), sum = total(x), f = fee == null ? (x.fee == null ? live.cfg.fee : x.fee) : fee;
+          if (no) throw new No('Informe o valor recebido.');
+          if ((x.pd || []).length + pays.length > 5) throw new No('Esta conta já tem muitos pagamentos. O caixa recebe o resto.');
+          if (C.round2(C.paid(x) + pays.reduce((s, p) => s + p.v, 0)) >= C.round2(sum + C.round2(sum * f / 100)) - 0.004) throw new No('O valor recebido passa do que falta nesta conta. Confira e receba de novo.');
+        }
+        return [at(x, { w, ...(fee == null ? {} : { fee }), ...(pays.length ? { pays } : {}) })];
       }
     }
     throw new No('Este comando não vale nesta tela.');
@@ -363,6 +393,7 @@ function create(ctx) {
   }
   /** O toque em palavras, para a lista do que a loja não aceitou. */
   function say(ev) {
+    if (ev.t === 'caixa') { const n = (live.tabs.find((x) => x.k === ev.k) || {}).n || 'a conta'; return ev.back ? `Trazer ${n} de volta do caixa` : ev.tira ? `Desfazer um recebimento de ${n}` : `Mandar ${n} para o caixa` + (ev.pays ? `, já recebido ${money(ev.pays.reduce((s, p) => s + p.v, 0))}` : ''); }
     const tab = live.tabs.find((x) => x.k === ev.k), n = (tab && tab.n) || ev.n || (live.tables.find((x) => x.c === ev.m) || {}).n || '', to = (live.tables.find((x) => x.c === ev.to) || {}).n || '';
     const list = () => (ev.items || live.items.filter((i) => (ev.u || []).includes(i.u))).map((i) => `${i.q} ${(i._ && i._.n) || i.n}`).join(', ');
     return { abrir: `Abrir ${n}`, pedir: `${n}: pedido de ${list()}`, aceitar: 'Aceitar o pedido de um cliente', cancelar: `Tirar da conta: ${list() || 'itens'}`, mudar: `Mudar para ${to}`, juntar: `Juntar ${n} com ${to}`, passar: `${n}: passar itens para outra comanda`, unir: `${n}: juntar as contas`, soltar: `Liberar ${n}`, fechar: `${n}: conta recebida, ${money((ev.pays || []).reduce((s, p) => s + p.v, 0))}` }[ev.t] || '';
@@ -407,14 +438,14 @@ function create(ctx) {
     const m = tableMain(a.c), t = live.tables.find((x) => x.c === m) || { n: '' }, all = C.tabsAt(live, m), tab = tabPick(m, k);
     return {
       table: t.n, open: !!all.length, tabs: all.length > 1 ? all.map((x) => ({ k: x.k, n: x.ps || '' })) : [], in: true, ok: true, out: live.out, cfg: { ...live.cfg, ...live.tcfg }, calls: live.calls.filter((c) => c.c === m).map(({ u, y, x, at }) => ({ u, y, x, at })),
-      ...(tab ? { k: tab.k, at: tab.o, people: tab.pp || 0, items: live.items.filter((i) => i.k === tab.k), bill: bill(tab), fee: tab.fee == null ? live.cfg.fee : tab.fee } : {}),
+      ...(tab ? { k: tab.k, at: tab.o, people: tab.pp || 0, items: live.items.filter((i) => i.k === tab.k), bill: bill(tab), fee: tab.fee == null ? live.cfg.fee : tab.fee, ...(tab.cx ? { cx: 1 } : {}), ...(C.paid(tab) ? { pg: C.paid(tab) } : {}) } : {}),
     };
   }
   function billDoc(tab) {
-    const fee = tab.fee == null ? live.cfg.fee : tab.fee, sum = total(tab), tax = C.round2(sum * fee / 100), n = tab.sp && tab.sp.how === 'igual' ? tab.sp.n : tab.pp || 0, m = new Map(), d = new Date(now() * 1000);
+    const fee = tab.fee == null ? live.cfg.fee : tab.fee, sum = total(tab), tax = C.round2(sum * fee / 100), n = tab.sp && tab.sp.how === 'igual' ? tab.sp.n : tab.pp || 0, got = C.paid(tab), m = new Map(), d = new Date(now() * 1000);
     for (const l of bill(tab)) { const k = l.n + '|' + l.p; if (m.has(k)) m.get(k).q += l.q; else m.set(k, { ...l }); }
     return doc('conta', 'Conta, ' + tab.n, tab.n, [M(live.loja.n, { b: 1, s: 2 }), M(`${tab.n}, ${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR').slice(0, 5)}`), HR, ...[...m.values()].map((l) => R(`${l.q}x ${l.n}`, money(C.round2(l.p * l.q)))), HR,
-      fee > 0 && R('Itens', money(sum)), fee > 0 && R(`Serviço, opcional (${String(fee).replace('.', ',')}%)`, money(tax)), R('Total', money(C.round2(sum + tax)), { b: 1, s: 2 }), n > 1 && T(`Para ${n} pessoas: ${money(C.round2((sum + tax) / n))} cada`), HR, M('Não é documento fiscal.', { f: 1 })]);
+      fee > 0 && R('Itens', money(sum)), fee > 0 && R(`Serviço, opcional (${String(fee).replace('.', ',')}%)`, money(tax)), R('Total', money(C.round2(sum + tax)), { b: 1, s: 2 }), got > 0 && R('Já pago', money(got)), got > 0 && R('Falta', money(Math.max(0, C.round2(sum + tax - got))), { b: 1, s: 2 }), !got && n > 1 && T(`Para ${n} pessoas: ${money(C.round2((sum + tax) / n))} cada`), HR, M('Não é documento fiscal.', { f: 1 })]);
   }
   /** Nenhuma tela da cozinha viu o pedido: sai no papel, como a loja faria. */
   function paper() {
@@ -445,7 +476,7 @@ function create(ctx) {
     for (const c of cookieOf(req)) { const [n, v] = c.split('='); if (n !== s.loja.cookie) continue; const h = sha(v), d = s.devs.find((x) => x.h.length === h.length && crypto.timingSafeEqual(Buffer.from(x.h), Buffer.from(h))); if (d) return d; }
     return null;
   }
-  const actor = (d) => ({ de: 'd' + d.i, name: d.n, c: d.c, kind: d.k === 'mesa' ? 'tablet' : d.k === 'garcom' ? 'equipe' : 'tela' });
+  const actor = (d) => ({ de: 'd' + d.i, name: d.u || d.n, c: d.c, ...(d.lv == null ? {} : { lv: d.lv }), kind: d.k === 'mesa' ? 'tablet' : d.k === 'garcom' ? 'equipe' : 'tela' });
   function hostOk(h) {
     const m = /^(.+):(\d+)$/.exec(String(h || ''));
     return !!m && +m[2] === port && (['localhost', '127.0.0.1', ip, os.hostname().toLowerCase(), os.hostname().toLowerCase() + '.local'].includes(m[1].toLowerCase()) || lan().includes(m[1]));

@@ -95,6 +95,22 @@ function rede() {
     ok(press, 'cozinha toca no pedido');
     ok(await until(async () => (await S()).hub.wait >= 2), 'toques guardados neste computador', (await S()).hub);
     await foto('6-sem-internet');
+    // o garçom recebe metade no Pix e manda o resto para o caixa, tudo sem internet
+    await gar.locator('.pos-tabs [data-k=mapa]').click();
+    await gar.locator('#sl-map .tb[aria-label^="Mesa 12,"]').click();
+    await gar.locator('#sl-pn [data-a=bill]:visible').first().click();
+    await gar.locator('#bl .seg button').nth(1).click();
+    await gar.locator('#bl [data-a=pay]').click();
+    ok(!await gar.locator('.pay [data-m=dinheiro]').count(), 'garçom não recebe dinheiro');
+    await gar.locator('.py li').nth(0).locator('[data-m=pix]').click();
+    await gar.locator('.py li').nth(1).locator('[data-m=caixa]').click();
+    if (await gar.locator('[data-code=pix]').count()) await gar.fill('[data-code=pix]', 'E1');
+    await foto('6a-garcom', gar);
+    await gar.locator('.pay .go').click();
+    const noCaixa = (s) => { const t = s.tabs.find((x) => x.n === 'Mesa 12' && !x.end); return !!t && !!t.cx && (t.pd || []).length === 1 && t.pd[0].m === 'pix'; };
+    const agora = () => gar.evaluate(() => fetch('/mesa_api?op=estado&como=garcom', { headers: { 'X-Mesa': '1' } }).then((x) => x.text())), no12 = async () => { const d = JSON.parse(await agora()); return d.tabs ? d.tabs.filter((x) => x.n === 'Mesa 12').map((x) => ({ cx: x.cx, pd: x.pd })) : d; };
+    ok(await until(async () => noCaixa(JSON.parse(await agora()))), 'a conta foi para o caixa com a parte já paga', await no12().catch((e) => e.message));
+    ok(!(await gar.locator('.ks-toast.err, .ks-toast.bad').count()), 'sem recusa no celular do garçom');
     // o painel deste computador recebe a conta
     await view('panel');
     await load('/dashboard/salao');
@@ -106,6 +122,7 @@ function rede() {
     ok(await until(async () => { const h = (await S()).hub; return h.online && !h.left; }, 25000), 'voltou: a loja recebeu tudo', (await S()).hub);
     ok(!(await S()).hub.refused.length, 'nada recusado', (await S()).hub.refused);
     ok(await until(async () => (await P(`fetch('/mesa_api?op=estado&como=equipe').then(r=>r.json()).then(s=>s.tabs.some(t=>t.n==='Mesa 12')&&s.items.filter(i=>/Hambúrguer duplo|Refrigerante/.test(i.n)&&s.tabs.find(t=>t.k===i.k&&t.n==='Mesa 12')).length)`)) >= 2, 15000), 'o pedido está na loja');
+    ok(await P(`fetch('/mesa_api?op=estado&como=equipe').then(r=>r.json()).then(${noCaixa})`), 'e a parte recebida pelo garçom também');
     ok(await until(() => tab.evaluate(() => !document.querySelector('#net').innerText), 15000), 'tablet segue normal');
     await view('mesas');
     await foto('7-voltou');
